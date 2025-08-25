@@ -107,8 +107,16 @@
             <!-- Markets Table -->
             <section class="markets-section">
                 <div class="section-header">
-                    <h3 class="section-title">USDC Markets</h3>
-                    <p class="section-subtitle">Detailed view of all markets</p>
+                    <div class="section-header-content">
+                        <div>
+                            <h3 class="section-title">USDC Markets</h3>
+                            <p class="section-subtitle">Detailed view of all markets</p>
+                        </div>
+                        <button id="updateBtn" class="update-btn" onclick="updateData()">
+                            <span class="btn-icon">🔄</span>
+                            <span class="btn-text">Update Data</span>
+                        </button>
+                    </div>
                 </div>
                 
                 <div class="table-container">
@@ -150,5 +158,42 @@
             <p>&copy; 2024 TESSERACT. Powered by Morpho Protocol data.</p>
         </div>
     </footer>
+
+    <script>
+        function updateData() {
+            const updateBtn = document.getElementById('updateBtn');
+            const btnText = updateBtn.querySelector('.btn-text');
+            const btnIcon = updateBtn.querySelector('.btn-icon');
+            
+            // Disable button and show loading state
+            updateBtn.disabled = true;
+            btnText.textContent = 'Updating...';
+            btnIcon.textContent = '⏳';
+            
+            // Fetch fresh data
+            fetch('/update-data')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        // Reload the page to show new data
+                        location.reload();
+                    } else {
+                        alert('Error updating data: ' + data.error);
+                        // Reset button
+                        updateBtn.disabled = false;
+                        btnText.textContent = 'Update Data';
+                        btnIcon.textContent = '🔄';
+                    }
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    alert('Error updating data. Please try again.');
+                    // Reset button
+                    updateBtn.disabled = false;
+                    btnText.textContent = 'Update Data';
+                    btnIcon.textContent = '🔄';
+                });
+        }
+    </script>
 </body>
 </html>

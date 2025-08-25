@@ -105,7 +105,31 @@ def index():
     return render_template('index.html', markets=markets, metrics=metrics)
 
 
+@app.route('/update-data')
+def update_data():
+    """Update data by running the USDC markets script."""
+    try:
+        import subprocess
+        import sys
+        
+        # Run the USDC markets script to update data
+        result = subprocess.run([
+            sys.executable, 'morpho_usdc_markets_to_csv.py', 
+            '--out', 'usdc_markets.csv'
+        ], capture_output=True, text=True, timeout=60)
+        
+        if result.returncode == 0:
+            return {'success': True, 'message': 'Data updated successfully'}
+        else:
+            return {'success': False, 'error': f'Script error: {result.stderr}'}
+            
+    except subprocess.TimeoutExpired:
+        return {'success': False, 'error': 'Update timed out'}
+    except Exception as e:
+        return {'success': False, 'error': str(e)}
+
+
 if __name__ == '__main__':
     print("Starting Morpho USDC Markets Dashboard...")
-    print("Open your browser and go to: http://localhost:5000")
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    print("Open your browser and go to: http://localhost:8080")
+    app.run(debug=True, host='0.0.0.0', port=8080)
