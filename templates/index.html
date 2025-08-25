@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TESSERACT - Morpho USDC Markets Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <header class="header">
+        <div class="container">
+            <div class="logo">
+                <div class="logo-icon">
+                    <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
+                        <!-- Tesseract-like geometric icon -->
+                        <polygon points="20,5 35,15 35,25 20,35 5,25 5,15" fill="url(#gradient1)" stroke="#000" stroke-width="1"/>
+                        <polygon points="20,10 30,17 30,23 20,30 10,23 10,17" fill="url(#gradient2)" stroke="#000" stroke-width="1"/>
+                        <polygon points="20,15 25,20 25,25 20,30 15,25 15,20" fill="url(#gradient3)" stroke="#000" stroke-width="1"/>
+                        <defs>
+                            <linearGradient id="gradient1" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" style="stop-color:#1e3a8a"/>
+                                <stop offset="100%" style="stop-color:#8b5cf6"/>
+                            </linearGradient>
+                            <linearGradient id="gradient2" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" style="stop-color:#3b82f6"/>
+                                <stop offset="100%" style="stop-color:#a855f7"/>
+                            </linearGradient>
+                            <linearGradient id="gradient3" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" style="stop-color:#6366f1"/>
+                                <stop offset="100%" style="stop-color:#06b6d4"/>
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                </div>
+                <h1 class="logo-text">TESSERACT</h1>
+            </div>
+            <nav class="nav">
+                <span class="nav-item active">Dashboard</span>
+                <span class="nav-item">Markets</span>
+                <span class="nav-item">Analytics</span>
+            </nav>
+        </div>
+    </header>
+
+    <main class="main">
+        <div class="container">
+            <!-- Hero Section -->
+            <section class="hero">
+                <h2 class="hero-title">Morpho USDC Markets Dashboard</h2>
+                <p class="hero-subtitle">Real-time insights into DeFi lending markets</p>
+            </section>
+
+            <!-- Metrics Cards -->
+            {% if metrics %}
+            <section class="metrics">
+                <div class="metric-card">
+                    <div class="metric-icon">📊</div>
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ metrics.market_count }}</h3>
+                        <p class="metric-label">Total Markets</p>
+                    </div>
+                </div>
+                
+                <div class="metric-card">
+                    <div class="metric-icon">💰</div>
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ "%.2f"|format(metrics.avg_supply_apy) }}%</h3>
+                        <p class="metric-label">Avg Supply APY</p>
+                    </div>
+                </div>
+                
+                <div class="metric-card">
+                    <div class="metric-icon">💸</div>
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ "%.2f"|format(metrics.avg_borrow_apy) }}%</h3>
+                        <p class="metric-label">Avg Borrow APY</p>
+                    </div>
+                </div>
+                
+                <div class="metric-card">
+                    <div class="metric-icon">📈</div>
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ "%.1f"|format(metrics.avg_utilization) }}%</h3>
+                        <p class="metric-label">Avg Utilization</p>
+                    </div>
+                </div>
+                
+                <div class="metric-card">
+                    <div class="metric-icon">📤</div>
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ metrics.total_supply_assets_formatted }}</h3>
+                        <p class="metric-label">Total Supply Assets</p>
+                    </div>
+                </div>
+                
+                <div class="metric-card">
+                    <div class="metric-icon">🏦</div>
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ metrics.total_tvl_formatted }}</h3>
+                        <p class="metric-label">Total TVL</p>
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+
+            <!-- Markets Table -->
+            <section class="markets-section">
+                <div class="section-header">
+                    <h3 class="section-title">USDC Markets</h3>
+                    <p class="section-subtitle">Detailed view of all markets</p>
+                </div>
+                
+                <div class="table-container">
+                    <table class="markets-table">
+                        <thead>
+                            <tr>
+                                <th>Collateral</th>
+                                <th>Supply APY</th>
+                                <th>Borrow APY</th>
+                                <th>Utilization</th>
+                                <th>Supply Assets</th>
+                                <th>Borrow Assets</th>
+                                <th>TVL</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for market in markets %}
+                            <tr class="market-row">
+                                <td class="collateral">
+                                    <span class="collateral-symbol">{{ market.collateralSymbol }}</span>
+                                </td>
+                                <td class="apy supply-apy">{{ "%.2f"|format(market.supplyApy * 100) }}%</td>
+                                <td class="apy borrow-apy">{{ "%.2f"|format(market.borrowApy * 100) }}%</td>
+                                <td class="utilization">{{ "%.1f"|format(market.utilization * 100) }}%</td>
+                                <td class="assets">{{ "${:,.0f}".format(market.supplyAssetsUsd) }}</td>
+                                <td class="assets">{{ "${:,.0f}".format(market.borrowAssetsUsd) }}</td>
+                                <td class="tvl">{{ "${:,.0f}".format(market.tvlUsd) }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <footer class="footer">
+        <div class="container">
+            <p>&copy; 2024 TESSERACT. Powered by Morpho Protocol data.</p>
+        </div>
+    </footer>
+</body>
+</html>
