@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tesseract Earn Vaults — Portfolio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="tess-app bg-glossy page-portfolio">
+    <header class="header">
+        <div class="container-wide">
+            <a href="/" class="logo">
+                <img class="logo-img" src="https://app.tesseract.fi/tesseract-gradient-logo.png" width="120" height="36" alt="Tesseract">
+            </a>
+            <nav class="nav">
+                <a class="nav-item" href="/">Markets</a>
+                <a class="nav-item active" href="/portfolio">Portfolio</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="main">
+        <div class="container-wide">
+            <section class="hero">
+                <h2 class="hero-title">Lending portfolio</h2>
+                <p class="hero-subtitle">Morpho Blue supply positions, Spark, live rates, and prioritized USDC markets (Ethereum)</p>
+                <div class="hero-portfolio-picker">
+                    <label class="portfolio-vault-label" for="portfolio-vault-select">Vault</label>
+                    <select id="portfolio-vault-select" class="portfolio-vault-select" name="portfolio" autocomplete="off" aria-label="Switch lending portfolio">
+                        {% if not portfolio_preset_match %}
+                        <option value="{{ tracked_address }}" selected>Other address</option>
+                        {% endif %}
+                        {% for v in portfolio_vaults %}
+                        <option value="{{ v.address }}"{% if portfolio_preset_match and portfolio_preset_match.address|lower == v.address|lower %} selected{% endif %}>{{ v.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="address-pill" title="Tracked contract or wallet">{{ tracked_address }}</div>
+                <p class="hero-subtitle hero-subtitle-tight">
+                    Direct link: <code class="inline-code">/portfolio?address=0x…</code>
+                </p>
+            </section>
+
+            {% if load_error %}
+            <section class="markets-section">
+                <p class="alert-error">Could not load portfolio: {{ load_error }}</p>
+            </section>
+            {% elif not user_found %}
+            <section class="markets-section">
+                <p>No Morpho activity found for this address on Ethereum (chain 1).</p>
+            </section>
+            {% else %}
+
+            <section class="metrics">
+                <h3 class="metrics-section-title">Position summary</h3>
+                <div class="metric-card">
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ metrics.position_count }}</h3>
+                        <p class="metric-label">Supply positions</p>
+                    </div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-content">
+                        <h3 class="metric-value">${{ "%.2f"|format(metrics.total_supply_usd) }}</h3>
+                        <p class="metric-label">Total supplied (USD)</p>
+                    </div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-content">
+                        <h3 class="metric-value">{% if metrics.weighted_supply_apy_pct is not none %}{{ "%.2f"|format(metrics.weighted_supply_apy_pct) }}%{% else %}—{% endif %}</h3>
+                        <p class="metric-label">Supply-weighted APY</p>
+                    </div>
+                </div>
+                {% if metrics.vault_count > 0 %}
+                <div class="metric-card">
+                    <div class="metric-content">
+                        <h3 class="metric-value">{{ metrics.vault_count }}</h3>
+                        <p class="metric-label">Morpho vault positions</p>
+                    </div>
+                </div>
+                {% endif %}
+            </section>
+
+            {% if history_error %}
+            <p class="alert-warn">Historical APY series unavailable: {{ history_error }} (instantaneous values still shown).</p>
+            {% endif %}
+
+            {% if positions %}
+            <section class="markets-section">
+                <div class="section-header">
+                    <div class="section-header-content">
+                        <div>
+                            <h3 class="section-title">Morpho supply positions</h3>
+                        </div>
+                    </div>
+                </div>
+                <div class="table-container portfolio-wide">
+                    <table class="markets-table">
+                        <thead>
+                            <tr>
+                                <th>Collateral</th>
+                                <th>Loan</th>
+                                <th>Your supply</th>
+                                <th title="Share of total supplied USD (Morpho + Spark)">Weight</th>
+                                <th title="Current pool supply APY">Supply APY (inst.)</th>
+                                <th title="Mean of daily samples, last 3 days">3d avg</th>
+                                <th title="Mean of daily samples, last 7 days">7d avg</th>
+                                <th title="Mean of daily samples, last 30 days">30d avg</th>
+                                <th>LLTV</th>
+                                <th>Utilization</th>
+                                <th title="Idle loan asset in the pool (USDC when loan is USDC)">Avail. liq.</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for p in positions %}
+                            <tr class="market-row">
+                                <td class="collateral">
+                                    <span class="collateral-symbol">{{ p.collateralSymbol }}</span>
+                                </td>
+                                <td>{{ p.loanSymbol }}</td>
+                                <td class="assets">${{ "%.4f"|format(p.supplyUsd) }}</td>
+                                <td class="assets">{{ "%.2f"|format(p.weight_pct) }}%</td>
+                                <td class="apy supply-apy">{{ "%.2f"|format(p.supplyApy * 100) }}%</td>
+                                <td class="apy">{% if p.supplyApyAvg3d is not none %}{{ "%.2f"|format(p.supplyApyAvg3d * 100) }}%{% else %}—{% endif %}</td>
+                                <td class="apy">{% if p.supplyApyAvg7d is not none %}{{ "%.2f"|format(p.supplyApyAvg7d * 100) }}%{% else %}—{% endif %}</td>
+                                <td class="apy">{% if p.supplyApyAvg30d is not none %}{{ "%.2f"|format(p.supplyApyAvg30d * 100) }}%{% else %}—{% endif %}</td>
+                                <td>{% if p.lltvPct is not none %}{{ "%.2f"|format(p.lltvPct) }}%{% else %}—{% endif %}</td>
+                                <td class="utilization">{{ "%.1f"|format(p.utilization * 100) }}%</td>
+                                <td class="assets cell-liq">
+                                    {% if p.liquidityUsdc is not none %}
+                                        {{ "{:,.0f}".format(p.liquidityUsdc) }} USDC
+                                    {% else %}
+                                        {{ "{:,.4f}".format(p.liquidityLoanHuman) }} {{ p.loanSymbol }}
+                                        <div class="rebalance-meta">${{ "{:,.0f}".format(p.liquidityAssetsUsd) }}</div>
+                                    {% endif %}
+                                </td>
+                                <td><a class="link-morpho" href="{{ p.appUrl }}" target="_blank" rel="noopener">Morpho</a></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            {% endif %}
+
+            {% if spark_error %}
+            <p class="alert-warn">Spark (Savings vaults / SparkLend): could not load on-chain data ({{ spark_error }}). Check <code class="inline-code">ETH_RPC_URL</code> or try again later.</p>
+            {% endif %}
+
+            {% if spark_positions %}
+            <section class="markets-section">
+                <div class="section-header">
+                    <div class="section-header-content">
+                        <div>
+                            <h3 class="section-title">Spark supply positions</h3>
+                        </div>
+                    </div>
+                </div>
+                <div class="table-container portfolio-wide">
+                    <table class="markets-table">
+                        <thead>
+                            <tr>
+                                <th>Asset</th>
+                                <th>Protocol</th>
+                                <th>Your supply</th>
+                                <th title="Share of total supplied USD (Morpho + Spark)">Weight</th>
+                                <th>Supply APY</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for p in spark_positions %}
+                            <tr class="market-row">
+                                <td class="collateral">
+                                    <span class="collateral-symbol">{{ p.collateralSymbol }}</span>
+                                </td>
+                                <td>{{ p.loanSymbol }}</td>
+                                <td class="assets">${{ "%.4f"|format(p.supplyUsd) }}</td>
+                                <td class="assets">{{ "%.2f"|format(p.weight_pct) }}%</td>
+                                <td class="apy supply-apy">{{ "%.2f"|format(p.supplyApy * 100) }}%</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            {% endif %}
+
+            {% if vault_positions %}
+            <section class="markets-section">
+                <div class="section-header">
+                    <div class="section-header-content">
+                        <div>
+                            <h3 class="section-title">Morpho vault positions</h3>
+                            <p class="section-subtitle">ERC-4626-style vault exposure</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="table-container">
+                    <table class="markets-table">
+                        <thead>
+                            <tr>
+                                <th>Vault</th>
+                                <th>Symbol</th>
+                                <th>Assets USD</th>
+                                <th>Chain</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for v in vault_positions %}
+                            <tr class="market-row">
+                                <td>{{ v.name }}</td>
+                                <td>{{ v.symbol }}</td>
+                                <td class="assets">${{ "%.2f"|format(v.assetsUsd) }}</td>
+                                <td>{{ v.chainId }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            {% endif %}
+
+            <section class="rebalance-section markets-section">
+                <div class="section-header">
+                    <div class="section-header-content">
+                        <div>
+                            <h3 class="section-title">Proposed rebalancings</h3>
+                            <p class="section-subtitle">Listed USDC loan markets (same scan as before), ranked by <strong>available liquidity</strong> first, then <strong>supply APY</strong>. Showing up to 10.</p>
+                        </div>
+                    </div>
+                </div>
+                {% if candidates_error %}
+                <p class="alert-warn">Could not load alternative markets: {{ candidates_error }}</p>
+                {% elif not rebalance_markets %}
+                <p class="section-subtitle">No listed USDC markets matched the filters after loading candidates.</p>
+                {% else %}
+                <div class="table-container">
+                    <table class="markets-table rebalance-priority-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Collateral</th>
+                                <th>Supply APY</th>
+                                <th title="Idle loan asset in the pool">Avail. liquidity</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for m in rebalance_markets %}
+                            <tr class="market-row">
+                                <td class="rebalance-rank">{{ m.rank }}</td>
+                                <td class="collateral">
+                                    <span class="collateral-symbol">{{ m.collateralSymbol }}</span>
+                                </td>
+                                <td class="apy supply-apy">{{ "%.2f"|format(m.supplyApy * 100) }}%</td>
+                                <td class="assets cell-liq">
+                                    {% if m.liquidityUsdc is not none %}
+                                        {{ "{:,.0f}".format(m.liquidityUsdc) }} USDC
+                                        <div class="rebalance-meta">${{ "{:,.0f}".format(m.liquidityAssetsUsd) }}</div>
+                                    {% else %}
+                                        {{ "{:,.4f}".format(m.liquidityLoanHuman) }} {{ m.loanSymbol }}
+                                        <div class="rebalance-meta">${{ "{:,.0f}".format(m.liquidityAssetsUsd) }}</div>
+                                    {% endif %}
+                                </td>
+                                <td><a class="link-morpho" href="{{ m.appUrl }}" target="_blank" rel="noopener">Morpho ↗</a></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+            </section>
+
+            {% endif %}
+        </div>
+    </main>
+
+    <footer class="footer">
+        <div class="container-wide">
+            <p>On-chain Morpho &amp; Spark data · UI aligned with <a class="link-morpho" href="https://app.tesseract.fi/" target="_blank" rel="noopener">Tesseract Earn Vaults</a></p>
+        </div>
+    </footer>
+
+    <div id="portfolio-load-overlay" class="portfolio-load-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="portfolio-load-title">
+        <div class="portfolio-load-dialog card-glossy">
+            <div class="portfolio-load-spinner-wrap" aria-hidden="true">
+                <div class="portfolio-load-spinner-ring"></div>
+                <div class="portfolio-load-spinner-orbit"></div>
+            </div>
+            <p id="portfolio-load-title" class="portfolio-load-title">Please wait, data is being loaded</p>
+            <p class="portfolio-load-hint">Fetching Morpho and Spark portfolio data…</p>
+        </div>
+    </div>
+    <script>
+    (function () {
+        var sel = document.getElementById("portfolio-vault-select");
+        var overlay = document.getElementById("portfolio-load-overlay");
+        if (!sel || !overlay) return;
+        var portfolioBase = {{ url_for("portfolio")|tojson }};
+        var currentAddr = {{ tracked_address|tojson }};
+        function norm(a) { return String(a || "").trim().toLowerCase(); }
+        sel.addEventListener("change", function () {
+            var next = sel.value;
+            if (!next || norm(next) === norm(currentAddr)) return;
+            overlay.classList.add("is-visible");
+            overlay.setAttribute("aria-hidden", "false");
+            document.body.classList.add("portfolio-loading");
+            var url = portfolioBase + (portfolioBase.indexOf("?") >= 0 ? "&" : "?") + "address=" + encodeURIComponent(next);
+            requestAnimationFrame(function () {
+                window.location.assign(url);
+            });
+        });
+    })();
+    </script>
+</body>
+</html>

@@ -4,10 +4,45 @@ Morpho USDC Markets Web Dashboard
 Simple Flask frontend for displaying market data
 """
 
-from flask import Flask, render_template
+from flask import Flask, render_template, request
+
 import csv
 import os
-from typing import List, Dict, Any
+from typing import Any, Dict, List, Optional
+
+from morpho_portfolio import get_portfolio_page_context
+
+DEFAULT_PORTFOLIO_ADDRESS = "0x4c1b607cb6e1df0541368fda667ab673cd0602fe"
+
+# Preset lending portfolios (Ethereum); switch via portfolio page dropdown.
+PORTFOLIO_VAULTS: List[Dict[str, str]] = [
+    {
+        "address": "0xc2a119ea6de75e4b1451330321cb2474eb8d82d4",
+        "label": "Tesseract & TAU",
+    },
+    {
+        "address": "0xc825779C89120eeEf746C51130B362478E181d39",
+        "label": "Tesseract LO Vault",
+    },
+    {
+        "address": "0x4c1b607cb6e1df0541368fda667ab673cd0602fe",
+        "label": "21S Test",
+    },
+]
+
+
+def _portfolio_preset_for_address(addr: str) -> Optional[Dict[str, str]]:
+    a = (addr or "").strip().lower()
+    for v in PORTFOLIO_VAULTS:
+        if v["address"].lower() == a:
+            return v
+    return None
+
+
+def _attach_portfolio_vault_context(ctx: Dict[str, Any], addr: str) -> None:
+    ctx["portfolio_vaults"] = PORTFOLIO_VAULTS
+    tracked = str(ctx.get("tracked_address") or addr).strip()
+    ctx["portfolio_preset_match"] = _portfolio_preset_for_address(tracked)
 
 
 def load_csv_data(file_path: str = "usdc_markets.csv") -> List[Dict[str, Any]]:
@@ -93,16 +128,53 @@ app = Flask(__name__)
 @app.route('/')
 def index():
     """Main dashboard page."""
-    markets = load_csv_data()
-    metrics = calculate_metrics(markets)
-    
-    # Format metrics for display
-    if metrics:
-        metrics['total_supply_assets_formatted'] = format_currency(metrics['total_supply_assets'])
-        metrics['total_borrow_assets_formatted'] = format_currency(metrics['total_borrow_assets'])
-        metrics['total_tvl_formatted'] = format_currency(metrics['total_tvl'])
-    
-    return render_template('index.html', markets=markets, metrics=metrics)
+    morpho_markets = load_csv_data()
+    morpho_metrics = calculate_metrics(morpho_markets)
+
+    if morpho_metrics:
+        morpho_metrics['total_supply_assets_formatted'] = format_currency(morpho_metrics['total_supply_assets'])
+        morpho_metrics['total_borrow_assets_formatted'] = format_currency(morpho_metrics['total_borrow_assets'])
+        morpho_metrics['total_tvl_formatted'] = format_currency(morpho_metrics['total_tvl'])
+
+    return render_template(
+        'index.html',
+        morpho_markets=morpho_markets,
+        morpho_metrics=morpho_metrics,
+    )
+
+
+@app.route("/portfolio")
+def portfolio():
+    """Morpho + Spark portfolio view and prioritized USDC markets for a wallet or contract."""
+    addr = (
+        request.args.get("address")
+        or os.environ.get("MORPHO_PORTFOLIO_ADDRESS")
+        or DEFAULT_PORTFOLIO_ADDRESS
+    ).strip()
+    try:
+        ctx = get_portfolio_page_context(addr)
+        ctx["load_error"] = None
+    except Exception as e:
+        ctx = {
+            "tracked_address": addr,
+            "user_found": False,
+            "positions": [],
+            "vault_positions": [],
+            "metrics": {
+                "position_count": 0,
+                "vault_count": 0,
+                "total_supply_usd": 0.0,
+                "weighted_supply_apy_pct": None,
+            },
+            "rebalance_markets": [],
+            "candidates_error": None,
+            "history_error": None,
+            "spark_positions": [],
+            "spark_error": None,
+            "load_error": str(e),
+        }
+    _attach_portfolio_vault_context(ctx, addr)
+    return render_template("portfolio.html", **ctx)
 
 
 @app.route('/update-data')
@@ -112,16 +184,17 @@ def update_data():
         import subprocess
         import sys
         
-        # Run the USDC markets script to update data
-        result = subprocess.run([
-            sys.executable, 'morpho_usdc_markets_to_csv.py', 
+        # Run the Morpho USDC markets script to update data
+        morpho_result = subprocess.run([
+            sys.executable, 'morpho_usdc_markets_to_csv.py',
             '--out', 'usdc_markets.csv'
         ], capture_output=True, text=True, timeout=60)
-        
-        if result.returncode == 0:
-            return {'success': True, 'message': 'Data updated successfully'}
-        else:
-            return {'success': False, 'error': f'Script error: {result.stderr}'}
+
+        if morpho_result.returncode == 0:
+            return {'success': True, 'message': 'Morpho data updated successfully'}
+
+        error_msg = f"Morpho error: {morpho_result.stderr.strip()}"
+        return {'success': False, 'error': error_msg}
             
     except subprocess.TimeoutExpired:
         return {'success': False, 'error': 'Update timed out'}
@@ -132,4 +205,5 @@ def update_data():
 if __name__ == '__main__':
     print("Starting Morpho USDC Markets Dashboard...")
     print("Open your browser and go to: http://localhost:8080")
+    print("Portfolio / optimizer view: http://localhost:8080/portfolio")
     app.run(debug=True, host='0.0.0.0', port=8080)

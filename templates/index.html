@@ -3,114 +3,87 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TESSERACT - Morpho USDC Markets Dashboard</title>
+    <title>Tesseract Earn Vaults — Markets</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
-<body>
+<body class="tess-app bg-glossy">
     <header class="header">
-        <div class="container">
-            <div class="logo">
-                <div class="logo-icon">
-                    <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
-                        <!-- Tesseract-like geometric icon -->
-                        <polygon points="20,5 35,15 35,25 20,35 5,25 5,15" fill="url(#gradient1)" stroke="#000" stroke-width="1"/>
-                        <polygon points="20,10 30,17 30,23 20,30 10,23 10,17" fill="url(#gradient2)" stroke="#000" stroke-width="1"/>
-                        <polygon points="20,15 25,20 25,25 20,30 15,25 15,20" fill="url(#gradient3)" stroke="#000" stroke-width="1"/>
-                        <defs>
-                            <linearGradient id="gradient1" x1="0%" y1="0%" x2="100%" y2="0%">
-                                <stop offset="0%" style="stop-color:#1e3a8a"/>
-                                <stop offset="100%" style="stop-color:#8b5cf6"/>
-                            </linearGradient>
-                            <linearGradient id="gradient2" x1="0%" y1="0%" x2="100%" y2="0%">
-                                <stop offset="0%" style="stop-color:#3b82f6"/>
-                                <stop offset="100%" style="stop-color:#a855f7"/>
-                            </linearGradient>
-                            <linearGradient id="gradient3" x1="0%" y1="0%" x2="100%" y2="0%">
-                                <stop offset="0%" style="stop-color:#6366f1"/>
-                                <stop offset="100%" style="stop-color:#06b6d4"/>
-                            </linearGradient>
-                        </defs>
-                    </svg>
-                </div>
-                <h1 class="logo-text">TESSERACT</h1>
-            </div>
+        <div class="container-wide">
+            <a href="/" class="logo">
+                <img class="logo-img" src="https://app.tesseract.fi/tesseract-gradient-logo.png" width="120" height="36" alt="Tesseract">
+            </a>
             <nav class="nav">
-                <span class="nav-item active">Dashboard</span>
-                <span class="nav-item">Markets</span>
-                <span class="nav-item">Analytics</span>
+                <a class="nav-item active" href="/">Markets</a>
+                <a class="nav-item" href="/portfolio">Portfolio</a>
             </nav>
         </div>
     </header>
 
     <main class="main">
-        <div class="container">
+        <div class="container-wide">
             <!-- Hero Section -->
             <section class="hero">
-                <h2 class="hero-title">Morpho USDC Markets Dashboard</h2>
-                <p class="hero-subtitle">Real-time insights into DeFi lending markets</p>
+                <h2 class="hero-title">USDC Markets Dashboard</h2>
+                <p class="hero-subtitle">Real-time market data and analytics for Morpho USDC lending markets</p>
             </section>
 
-            <!-- Metrics Cards -->
-            {% if metrics %}
+            <!-- Morpho Metrics Cards -->
+            {% if morpho_metrics %}
             <section class="metrics">
+                <h3 class="metrics-section-title">Morpho markets</h3>
                 <div class="metric-card">
-                    <div class="metric-icon">📊</div>
                     <div class="metric-content">
-                        <h3 class="metric-value">{{ metrics.market_count }}</h3>
-                        <p class="metric-label">Total Markets</p>
+                        <h3 class="metric-value">{{ morpho_metrics.market_count }}</h3>
+                        <p class="metric-label">Morpho Markets</p>
                     </div>
                 </div>
                 
                 <div class="metric-card">
-                    <div class="metric-icon">💰</div>
                     <div class="metric-content">
-                        <h3 class="metric-value">{{ "%.2f"|format(metrics.avg_supply_apy) }}%</h3>
+                        <h3 class="metric-value">{{ "%.2f"|format(morpho_metrics.avg_supply_apy) }}%</h3>
                         <p class="metric-label">Avg Supply APY</p>
                     </div>
                 </div>
                 
                 <div class="metric-card">
-                    <div class="metric-icon">💸</div>
                     <div class="metric-content">
-                        <h3 class="metric-value">{{ "%.2f"|format(metrics.avg_borrow_apy) }}%</h3>
+                        <h3 class="metric-value">{{ "%.2f"|format(morpho_metrics.avg_borrow_apy) }}%</h3>
                         <p class="metric-label">Avg Borrow APY</p>
                     </div>
                 </div>
                 
                 <div class="metric-card">
-                    <div class="metric-icon">📈</div>
                     <div class="metric-content">
-                        <h3 class="metric-value">{{ "%.1f"|format(metrics.avg_utilization) }}%</h3>
+                        <h3 class="metric-value">{{ "%.1f"|format(morpho_metrics.avg_utilization) }}%</h3>
                         <p class="metric-label">Avg Utilization</p>
                     </div>
                 </div>
                 
                 <div class="metric-card">
-                    <div class="metric-icon">📤</div>
                     <div class="metric-content">
-                        <h3 class="metric-value">{{ metrics.total_supply_assets_formatted }}</h3>
+                        <h3 class="metric-value">{{ morpho_metrics.total_supply_assets_formatted }}</h3>
                         <p class="metric-label">Total Supply Assets</p>
                     </div>
                 </div>
                 
                 <div class="metric-card">
-                    <div class="metric-icon">🏦</div>
                     <div class="metric-content">
-                        <h3 class="metric-value">{{ metrics.total_tvl_formatted }}</h3>
+                        <h3 class="metric-value">{{ morpho_metrics.total_tvl_formatted }}</h3>
                         <p class="metric-label">Total TVL</p>
                     </div>
                 </div>
             </section>
             {% endif %}
 
-            <!-- Markets Table -->
+            <!-- Morpho Markets Table -->
+            {% if morpho_markets %}
             <section class="markets-section">
                 <div class="section-header">
                     <div class="section-header-content">
                         <div>
-                            <h3 class="section-title">USDC Markets</h3>
-                            <p class="section-subtitle">Detailed view of all markets</p>
+                            <h3 class="section-title">Morpho USDC markets</h3>
                         </div>
                         <button id="updateBtn" class="update-btn" onclick="updateData()">
                             <span class="btn-icon">🔄</span>
@@ -133,7 +106,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            {% for market in markets %}
+                            {% for market in morpho_markets %}
                             <tr class="market-row">
                                 <td class="collateral">
                                     <span class="collateral-symbol">{{ market.collateralSymbol }}</span>
@@ -150,12 +123,13 @@
                     </table>
                 </div>
             </section>
+            {% endif %}
         </div>
     </main>
 
     <footer class="footer">
-        <div class="container">
-            <p>&copy; 2024 TESSERACT. Powered by Morpho Protocol data.</p>
+        <div class="container-wide">
+            <p>Morpho market data · UI aligned with <a class="link-morpho" href="https://app.tesseract.fi/" target="_blank" rel="noopener">Tesseract Earn Vaults</a></p>
         </div>
     </footer>
 

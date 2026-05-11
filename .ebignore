@@ -1,0 +1,24 @@
+# Elastic Beanstalk bundle (when present, EB zips the tree and ignores these paths)
+.git
+.gitignore
+.cursor
+.vscode
+.idea
+__pycache__
+*.py[cod]
+*$py.class
+.Python
+.venv
+venv
+env
+ENV
+*.egg-info
+.eggs
+dist
+build
+*.log
+.DS_Store
+*.swp
+*.swo
+# EB CLI local state (optional — remove this line if you want app version zips excluded another way)
+.elasticbeanstalk/app_versions

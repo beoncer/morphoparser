@@ -247,6 +247,67 @@ For issues related to:
 - **Morpho API**: Visit [Morpho documentation](https://docs.morpho.org/)
 - **Data accuracy**: Verify against [app.morpho.org](https://app.morpho.org/)
 
+## Elastic Beanstalk (AWS)
+
+The Flask dashboard (`app.py`) can run on **AWS Elastic Beanstalk** using the included **`Procfile`** and **`.platform/nginx/`** overrides. The **`Procfile`** binds Gunicorn to **port 8000** on purpose: the EB Python image’s nginx proxies to `127.0.0.1:8000`, and the Procfile command is often executed **without a shell**, so using `$PORT` there can fail silently (502 / connection refused).
+
+### One-time setup (local machine)
+
+1. Install the [EB CLI](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/eb-cli3-install.html).
+2. Your IAM user needs Elastic Beanstalk permissions for both **read/list** APIs (for example `elasticbeanstalk:ListPlatformBranches`) and **create/deploy** APIs. The AWS managed policy **`AWSElasticBeanstalkFullAccess`** avoids chasing missing actions one by one. If you still see `NotAuthorizedError` after attaching policies, check **IAM → Users → your user → Permissions boundary** (must allow the same actions) and any **Organization SCP** that might deny `elasticbeanstalk:*`.
+3. Confirm the account allows listing platforms (must succeed before `eb init` can finish interactively):
+
+   ```bash
+   aws elasticbeanstalk list-platform-branches --region eu-north-1 --max-records 3
+   ```
+
+4. From this repo root, either finish init **non-interactively** (uses `.elasticbeanstalk/config.yml` defaults):
+
+   ```bash
+   eb init morpho_parser -r eu-north-1 -p "Python 3.12 running on 64bit Amazon Linux 2023"
+   ```
+
+   Or run `eb init` interactively and choose region **18** (`eu-north-1`) and the same Python / Amazon Linux **2023** platform.
+
+   Minimal inline policy fragment if you cannot use managed policies (list APIs use `Resource: "*"`):
+
+   ```json
+   {
+     "Effect": "Allow",
+     "Action": "elasticbeanstalk:ListPlatformBranches",
+     "Resource": "*"
+   }
+   ```
+
+5. Create the environment (first deploy):
+
+   ```bash
+   eb create morpho-parser-env --instance-type t3.small --single
+   ```
+
+   Use a larger instance or load-balanced tier if you expect more traffic.
+
+### Configuration
+
+- **Environment properties** (EB console → Configuration → Software → Environment properties), set as needed:
+  - `ETH_RPC_URL` — Spark / on-chain portfolio (if you use those features).
+  - `MORPHO_PORTFOLIO_ADDRESS` — optional default wallet for `/portfolio`.
+- **`usdc_markets.csv`**: the home page loads this file. Either include it in the bundle when you run `eb deploy` from a tree that contains the file, or hit `/update-data` after deploy (if your EB role allows running the update script), or refresh data in CI and redeploy.
+
+### Deploy updates
+
+```bash
+eb deploy
+```
+
+### Useful commands
+
+```bash
+eb status
+eb logs
+eb open
+```
+
 ## License
 
 This tool is provided as-is for educational and data analysis purposes.
