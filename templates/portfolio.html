@@ -16,7 +16,8 @@
             </a>
             <nav class="nav">
                 <a class="nav-item" href="/">Markets</a>
-                <a class="nav-item active" href="/portfolio">Portfolio</a>
+                <a class="nav-item active" href="/lo">Lending Optimizers</a>
+                <a class="nav-item" href="{{ url_for('vaults') }}">Vaults</a>
             </nav>
         </div>
     </header>
@@ -26,21 +27,15 @@
             <section class="hero">
                 <h2 class="hero-title">Lending portfolio</h2>
                 <p class="hero-subtitle">Morpho Blue supply positions, Spark, live rates, and prioritized USDC markets (Ethereum)</p>
-                <div class="hero-portfolio-picker">
-                    <label class="portfolio-vault-label" for="portfolio-vault-select">Vault</label>
-                    <select id="portfolio-vault-select" class="portfolio-vault-select" name="portfolio" autocomplete="off" aria-label="Switch lending portfolio">
-                        {% if not portfolio_preset_match %}
-                        <option value="{{ tracked_address }}" selected>Other address</option>
-                        {% endif %}
+                <div class="portfolio-vault-toolbar" role="group" aria-label="Lending portfolios">
+                    <p class="portfolio-vault-heading">Portfolios</p>
+                    <div class="portfolio-vault-buttons">
                         {% for v in portfolio_vaults %}
-                        <option value="{{ v.address }}"{% if portfolio_preset_match and portfolio_preset_match.address|lower == v.address|lower %} selected{% endif %}>{{ v.label }}</option>
+                        <button type="button" class="portfolio-vault-btn js-portfolio-vault{% if portfolio_preset_match and portfolio_preset_match.address|lower == v.address|lower %} is-active{% endif %}" data-address="{{ v.address }}"{% if portfolio_preset_match and portfolio_preset_match.address|lower == v.address|lower %} aria-current="true"{% endif %}>{{ v.label }}</button>
                         {% endfor %}
-                    </select>
+                    </div>
                 </div>
                 <div class="address-pill" title="Tracked contract or wallet">{{ tracked_address }}</div>
-                <p class="hero-subtitle hero-subtitle-tight">
-                    Direct link: <code class="inline-code">/portfolio?address=0x…</code>
-                </p>
             </section>
 
             {% if load_error %}
@@ -116,7 +111,7 @@
                         </thead>
                         <tbody>
                             {% for p in positions %}
-                            <tr class="market-row">
+                            <tr class="market-row pos-row" data-marketid="{{ p.marketId }}">
                                 <td class="collateral">
                                     <span class="collateral-symbol">{{ p.collateralSymbol }}</span>
                                 </td>
@@ -124,9 +119,9 @@
                                 <td class="assets">${{ "%.4f"|format(p.supplyUsd) }}</td>
                                 <td class="assets">{{ "%.2f"|format(p.weight_pct) }}%</td>
                                 <td class="apy supply-apy">{{ "%.2f"|format(p.supplyApy * 100) }}%</td>
-                                <td class="apy">{% if p.supplyApyAvg3d is not none %}{{ "%.2f"|format(p.supplyApyAvg3d * 100) }}%{% else %}—{% endif %}</td>
-                                <td class="apy">{% if p.supplyApyAvg7d is not none %}{{ "%.2f"|format(p.supplyApyAvg7d * 100) }}%{% else %}—{% endif %}</td>
-                                <td class="apy">{% if p.supplyApyAvg30d is not none %}{{ "%.2f"|format(p.supplyApyAvg30d * 100) }}%{% else %}—{% endif %}</td>
+                                <td class="apy pos-avg3d-cell">{% if p.supplyApyAvg3d is not none %}{{ "%.2f"|format(p.supplyApyAvg3d * 100) }}%{% else %}…{% endif %}</td>
+                                <td class="apy pos-avg7d-cell">{% if p.supplyApyAvg7d is not none %}{{ "%.2f"|format(p.supplyApyAvg7d * 100) }}%{% else %}…{% endif %}</td>
+                                <td class="apy pos-avg30d-cell">{% if p.supplyApyAvg30d is not none %}{{ "%.2f"|format(p.supplyApyAvg30d * 100) }}%{% else %}…{% endif %}</td>
                                 <td>{% if p.lltvPct is not none %}{{ "%.2f"|format(p.lltvPct) }}%{% else %}—{% endif %}</td>
                                 <td class="utilization">{{ "%.1f"|format(p.utilization * 100) }}%</td>
                                 <td class="assets cell-liq">
@@ -223,38 +218,89 @@
             </section>
             {% endif %}
 
-            <section class="rebalance-section markets-section">
+            <section class="markets-section optimization-section">
                 <div class="section-header">
                     <div class="section-header-content">
                         <div>
-                            <h3 class="section-title">Proposed rebalancings</h3>
-                            <p class="section-subtitle">Listed USDC loan markets (same scan as before), ranked by <strong>available liquidity</strong> first, then <strong>supply APY</strong>. Showing up to 10.</p>
+                            <h3 class="section-title">Optimization</h3>
+                            <p class="section-subtitle">Allocate weights across selected Morpho USDC markets, then click RUN to compute the weighted Instant and 3-day average supply APY.</p>
+                        </div>
+                        <button id="optRunBtn" type="button" class="update-btn">
+                            <span class="btn-icon">▶</span>
+                            <span class="btn-text">RUN</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="opt-summary">
+                    <span class="opt-summary-pill">Sum: <strong id="optSumWeight">{{ "%.2f"|format(optimization_total_weight) }}</strong>%</span>
+                    <span class="opt-summary-pill">Instant APY: <strong id="optInstApy">—</strong></span>
+                    <span class="opt-summary-pill">3-day avg APY: <strong id="optAvg3dApy">—</strong></span>
+                </div>
+                <div class="table-container portfolio-wide">
+                    <table class="markets-table optimization-table" id="optTable">
+                        <thead>
+                            <tr>
+                                <th>Collateral</th>
+                                <th>Loan</th>
+                                <th title="Current pool supply APY">Supply APY (inst.)</th>
+                                <th title="Mean of daily samples, last 3 days (computed on RUN)">3d avg</th>
+                                <th>Weight %</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="optTbody">
+                            {% for r in optimization_rows %}
+                            <tr class="market-row opt-row{% if not r.resolved %} opt-row-unresolved{% endif %}" data-uk="{{ r.uniqueKey }}">
+                                <td class="collateral"><span class="collateral-symbol">{{ r.collateralSymbol }}</span></td>
+                                <td>{{ r.loanSymbol }}</td>
+                                <td class="apy supply-apy opt-inst-cell">{% if r.supplyApy is not none %}{{ "%.2f"|format(r.supplyApy * 100) }}%{% else %}—{% endif %}</td>
+                                <td class="apy opt-avg3d-cell">—</td>
+                                <td class="opt-weight-cell"><input type="number" class="opt-weight-input" min="0" step="0.01" value="{{ "%.2f"|format(r.weight_pct) }}" /></td>
+                                <td><button type="button" class="opt-remove-btn" data-uk="{{ r.uniqueKey }}">Remove</button></td>
+                            </tr>
+                            {% endfor %}
+                            {% if not optimization_rows %}
+                            <tr class="opt-empty-row"><td colspan="6" class="opt-empty">No markets selected. Add markets from the list below.</td></tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="markets-section usdc-markets-section">
+                <div class="section-header">
+                    <div class="section-header-content">
+                        <div>
+                            <h3 class="section-title">Morpho USDC markets</h3>
+                            <p class="section-subtitle">All listed Morpho markets where USDC is the loan asset, ranked by <strong>available liquidity</strong>, then <strong>supply APY</strong>.</p>
+                        </div>
+                        <div class="usdc-markets-tools">
+                            <input id="optSearch" type="search" class="opt-search-input" placeholder="Filter by collateral or paste 0x… market id" />
+                            <button id="optAddByIdBtn" type="button" class="update-btn opt-add-by-id-btn">Add by ID</button>
                         </div>
                     </div>
                 </div>
                 {% if candidates_error %}
-                <p class="alert-warn">Could not load alternative markets: {{ candidates_error }}</p>
-                {% elif not rebalance_markets %}
-                <p class="section-subtitle">No listed USDC markets matched the filters after loading candidates.</p>
+                <p class="alert-warn">Could not load markets: {{ candidates_error }}</p>
+                {% elif not usdc_markets %}
+                <p class="section-subtitle">No listed USDC markets returned.</p>
                 {% else %}
                 <div class="table-container">
-                    <table class="markets-table rebalance-priority-table">
+                    <table class="markets-table rebalance-priority-table" id="usdcMarketsTable">
                         <thead>
                             <tr>
                                 <th>#</th>
                                 <th>Collateral</th>
                                 <th>Supply APY</th>
                                 <th title="Idle loan asset in the pool">Avail. liquidity</th>
-                                <th></th>
+                                <th>Action</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {% for m in rebalance_markets %}
-                            <tr class="market-row">
+                            {% for m in usdc_markets %}
+                            <tr class="market-row usdc-market-row" data-uk="{{ m.uniqueKey }}" data-coll="{{ m.collateralSymbol|lower }}">
                                 <td class="rebalance-rank">{{ m.rank }}</td>
-                                <td class="collateral">
-                                    <span class="collateral-symbol">{{ m.collateralSymbol }}</span>
-                                </td>
+                                <td class="collateral"><span class="collateral-symbol">{{ m.collateralSymbol }}</span></td>
                                 <td class="apy supply-apy">{{ "%.2f"|format(m.supplyApy * 100) }}%</td>
                                 <td class="assets cell-liq">
                                     {% if m.liquidityUsdc is not none %}
@@ -265,7 +311,10 @@
                                         <div class="rebalance-meta">${{ "{:,.0f}".format(m.liquidityAssetsUsd) }}</div>
                                     {% endif %}
                                 </td>
-                                <td><a class="link-morpho" href="{{ m.appUrl }}" target="_blank" rel="noopener">Morpho ↗</a></td>
+                                <td class="cell-action">
+                                    <button type="button" class="opt-add-btn" data-uk="{{ m.uniqueKey }}">+ Add</button>
+                                    <a class="link-morpho" href="{{ m.appUrl }}" target="_blank" rel="noopener" title="Open on Morpho">↗</a>
+                                </td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -296,21 +345,231 @@
     </div>
     <script>
     (function () {
-        var sel = document.getElementById("portfolio-vault-select");
+        var posRows = document.querySelectorAll(".pos-row[data-marketid]");
+        if (posRows.length === 0) return;
+        var mids = [];
+        posRows.forEach(function (tr) {
+            var m = tr.getAttribute("data-marketid");
+            if (m && mids.indexOf(m) < 0) mids.push(m);
+        });
+        fetch("/lo/positions/history", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({market_ids: mids}),
+        }).then(function (r) { return r.json(); }).then(function (d) {
+            if (!d || !d.ok || !d.rows) return;
+            function fmt(v) {
+                return (v === null || v === undefined) ? "—" : (v * 100).toFixed(2) + "%";
+            }
+            posRows.forEach(function (tr) {
+                var m = tr.getAttribute("data-marketid");
+                var row = d.rows[m];
+                if (!row) return;
+                var c3 = tr.querySelector(".pos-avg3d-cell");
+                var c7 = tr.querySelector(".pos-avg7d-cell");
+                var c30 = tr.querySelector(".pos-avg30d-cell");
+                if (c3) c3.textContent = fmt(row.avg3d);
+                if (c7) c7.textContent = fmt(row.avg7d);
+                if (c30) c30.textContent = fmt(row.avg30d);
+            });
+        }).catch(function (err) { console.warn("positions history:", err); });
+    })();
+    </script>
+    <script>
+    (function () {
+        var tbody = document.getElementById("optTbody");
+        if (!tbody) return;
+
+        var loAddress = {{ tracked_address|tojson }};
+        var sumEl = document.getElementById("optSumWeight");
+        var instEl = document.getElementById("optInstApy");
+        var avg3El = document.getElementById("optAvg3dApy");
+        var runBtn = document.getElementById("optRunBtn");
+        var searchEl = document.getElementById("optSearch");
+        var addByIdBtn = document.getElementById("optAddByIdBtn");
+
+        function recalcSum() {
+            var s = 0;
+            tbody.querySelectorAll(".opt-weight-input").forEach(function (i) {
+                var v = parseFloat(i.value);
+                if (!isNaN(v)) s += v;
+            });
+            if (sumEl) {
+                sumEl.textContent = s.toFixed(2);
+                sumEl.classList.toggle("opt-weight-ok", Math.abs(s - 100) < 0.01);
+                sumEl.classList.toggle("opt-weight-warn", Math.abs(s - 100) >= 0.01 && s > 0);
+            }
+        }
+
+        function debounce(fn, ms) {
+            var t;
+            return function () {
+                var args = arguments, ctx = this;
+                clearTimeout(t);
+                t = setTimeout(function () { fn.apply(ctx, args); }, ms);
+            };
+        }
+
+        var persistWeights = debounce(function () {
+            var weights = {};
+            tbody.querySelectorAll("tr[data-uk]").forEach(function (tr) {
+                var uk = tr.getAttribute("data-uk");
+                var inp = tr.querySelector(".opt-weight-input");
+                if (uk && inp) weights[uk] = parseFloat(inp.value) || 0;
+            });
+            fetch("/lo/optimization/weights", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({weights: weights, address: loAddress}),
+            }).catch(function (err) { console.error("persist weights:", err); });
+        }, 600);
+
+        function wireRow(tr) {
+            var inp = tr.querySelector(".opt-weight-input");
+            if (inp) {
+                inp.addEventListener("input", function () {
+                    recalcSum();
+                    persistWeights();
+                });
+            }
+            var rm = tr.querySelector(".opt-remove-btn");
+            if (rm) {
+                rm.addEventListener("click", function () {
+                    rm.disabled = true;
+                    fetch("/lo/optimization/remove", {
+                        method: "POST",
+                        headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify({uniqueKey: rm.getAttribute("data-uk"), address: loAddress}),
+                    }).then(function (r) { return r.json(); }).then(function (d) {
+                        if (d.ok) location.reload();
+                        else { rm.disabled = false; alert("Remove failed: " + (d.error || "?")); }
+                    }).catch(function (err) {
+                        rm.disabled = false;
+                        alert("Remove failed: " + err);
+                    });
+                });
+            }
+        }
+
+        tbody.querySelectorAll("tr[data-uk]").forEach(wireRow);
+        recalcSum();
+
+        document.querySelectorAll(".opt-add-btn").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                btn.disabled = true;
+                var orig = btn.textContent;
+                btn.textContent = "Adding…";
+                fetch("/lo/optimization/add", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({uniqueKey: btn.getAttribute("data-uk"), address: loAddress}),
+                }).then(function (r) { return r.json(); }).then(function (d) {
+                    if (d.ok) location.reload();
+                    else {
+                        btn.disabled = false;
+                        btn.textContent = orig;
+                        alert("Add failed: " + (d.error || "?"));
+                    }
+                }).catch(function (err) {
+                    btn.disabled = false;
+                    btn.textContent = orig;
+                    alert("Add failed: " + err);
+                });
+            });
+        });
+
+        if (searchEl) {
+            searchEl.addEventListener("input", function () {
+                var q = (searchEl.value || "").trim().toLowerCase();
+                document.querySelectorAll(".usdc-market-row").forEach(function (tr) {
+                    var uk = (tr.getAttribute("data-uk") || "").toLowerCase();
+                    var coll = (tr.getAttribute("data-coll") || "").toLowerCase();
+                    tr.style.display = (!q || coll.includes(q) || uk.includes(q)) ? "" : "none";
+                });
+            });
+        }
+
+        if (addByIdBtn) {
+            addByIdBtn.addEventListener("click", function () {
+                var v = ((searchEl && searchEl.value) || "").trim();
+                if (!v.startsWith("0x") || v.length < 10) {
+                    alert("Paste a Morpho uniqueKey (0x…) into the filter box, then click Add by ID.");
+                    return;
+                }
+                addByIdBtn.disabled = true;
+                fetch("/lo/optimization/add", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({uniqueKey: v, address: loAddress}),
+                }).then(function (r) { return r.json(); }).then(function (d) {
+                    if (d.ok) location.reload();
+                    else {
+                        addByIdBtn.disabled = false;
+                        alert("Add failed: " + (d.error || "?"));
+                    }
+                }).catch(function (err) {
+                    addByIdBtn.disabled = false;
+                    alert("Add failed: " + err);
+                });
+            });
+        }
+
+        if (runBtn) {
+            runBtn.addEventListener("click", function () {
+                var txt = runBtn.querySelector(".btn-text");
+                var orig = txt ? txt.textContent : null;
+                runBtn.disabled = true;
+                if (txt) txt.textContent = "Running…";
+                fetch("/lo/optimization/run", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({address: loAddress}),
+                }).then(function (r) { return r.json(); }).then(function (d) {
+                    if (!d.ok) { alert("Run failed: " + (d.error || "?")); return; }
+                    function fmtPct(v) {
+                        return (v === null || v === undefined) ? "—" : v.toFixed(2) + "%";
+                    }
+                    if (instEl) instEl.textContent = fmtPct(d.instant_apy_pct);
+                    if (avg3El) avg3El.textContent = fmtPct(d.avg3d_apy_pct);
+                    (d.rows || []).forEach(function (r) {
+                        var tr = tbody.querySelector('tr[data-uk="' + r.uniqueKey + '"]');
+                        if (!tr) return;
+                        var inst = tr.querySelector(".opt-inst-cell");
+                        if (inst && r.supplyApy !== null && r.supplyApy !== undefined) {
+                            inst.textContent = (r.supplyApy * 100).toFixed(2) + "%";
+                        }
+                        var avg = tr.querySelector(".opt-avg3d-cell");
+                        if (avg) avg.textContent = (r.avg3d === null || r.avg3d === undefined) ? "—" : (r.avg3d * 100).toFixed(2) + "%";
+                    });
+                    if (d.history_error) console.warn("history_error:", d.history_error);
+                }).catch(function (err) {
+                    alert("Run failed: " + err);
+                }).finally(function () {
+                    runBtn.disabled = false;
+                    if (txt && orig !== null) txt.textContent = orig;
+                });
+            });
+        }
+    })();
+    </script>
+    <script>
+    (function () {
         var overlay = document.getElementById("portfolio-load-overlay");
-        if (!sel || !overlay) return;
         var portfolioBase = {{ url_for("portfolio")|tojson }};
         var currentAddr = {{ tracked_address|tojson }};
+        if (!overlay) return;
         function norm(a) { return String(a || "").trim().toLowerCase(); }
-        sel.addEventListener("change", function () {
-            var next = sel.value;
-            if (!next || norm(next) === norm(currentAddr)) return;
-            overlay.classList.add("is-visible");
-            overlay.setAttribute("aria-hidden", "false");
-            document.body.classList.add("portfolio-loading");
-            var url = portfolioBase + (portfolioBase.indexOf("?") >= 0 ? "&" : "?") + "address=" + encodeURIComponent(next);
-            requestAnimationFrame(function () {
-                window.location.assign(url);
+        document.querySelectorAll(".js-portfolio-vault").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                var next = btn.getAttribute("data-address");
+                if (!next || norm(next) === norm(currentAddr)) return;
+                overlay.classList.add("is-visible");
+                overlay.setAttribute("aria-hidden", "false");
+                document.body.classList.add("portfolio-loading");
+                var url = portfolioBase + (portfolioBase.indexOf("?") >= 0 ? "&" : "?") + "address=" + encodeURIComponent(next);
+                requestAnimationFrame(function () {
+                    window.location.assign(url);
+                });
             });
         });
     })();

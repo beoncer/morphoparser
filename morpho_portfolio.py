@@ -6,8 +6,10 @@ Uses https://api.morpho.org/graphql (see https://docs.morpho.org/api/morpho).
 from __future__ import annotations
 
 import os
+import threading
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from functools import wraps
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
@@ -18,6 +20,36 @@ USDC_ETHEREUM = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
 MAX_SANE_APY = 0.5
 # Hide rows that round to $0.0000 at 4 decimals (dust / stale USD fields).
 MIN_DISPLAY_SUPPLY_USD = 1e-4
+
+
+_CACHE_LOCK = threading.Lock()
+_CACHE: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
+
+
+def _hashable(v: Any) -> Any:
+    if isinstance(v, (list, tuple)):
+        return tuple(_hashable(x) for x in v)
+    if isinstance(v, dict):
+        return tuple(sorted((k, _hashable(val)) for k, val in v.items()))
+    return v
+
+
+def _ttl_cache(ttl_seconds: float) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            key = (fn.__name__, _hashable(args), _hashable(tuple(sorted(kwargs.items()))))
+            now = time.time()
+            with _CACHE_LOCK:
+                hit = _CACHE.get(key)
+                if hit and (now - hit[0]) < ttl_seconds:
+                    return hit[1]
+            result = fn(*args, **kwargs)
+            with _CACHE_LOCK:
+                _CACHE[key] = (now, result)
+            return result
+        return wrapper
+    return decorator
 
 
 USER_QUERY = """
@@ -185,6 +217,7 @@ def _fetch_history_chunk(
     return out
 
 
+@_ttl_cache(ttl_seconds=300)
 def fetch_historical_supply_apy_by_market(
     market_ids: List[str],
     chain_id: int = 1,
@@ -252,11 +285,13 @@ def attach_combined_supply_weights(
         p["weight_pct"] = 100.0 * float(p.get("supplyUsd") or 0) / total if total > 0 else 0.0
 
 
+@_ttl_cache(ttl_seconds=30)
 def fetch_user_portfolio(address: str, chain_id: int = 1) -> Optional[Dict[str, Any]]:
     data = _post(USER_QUERY, {"chainId": chain_id, "address": address})
     return data.get("userByAddress")
 
 
+@_ttl_cache(ttl_seconds=60)
 def fetch_listed_candidates(
     chain_id: int,
     loan_address: str,
@@ -384,36 +419,19 @@ def _weighted_supply_apy(positions: List[Dict[str, Any]]) -> Optional[float]:
     return num / den
 
 
-REBALANCE_PRIORITY_MAX = 10
-
-
-def _norm_market_key(uk: Any) -> str:
-    return str(uk or "").strip().lower()
-
-
-def build_priority_rebalance_markets(
+def build_usdc_markets_browse(
     candidates: List[Dict[str, Any]],
     chain_id: int = 1,
-    max_rows: int = REBALANCE_PRIORITY_MAX,
-    exclude_unique_keys: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """
-    Top listed USDC loan markets for rebalancing ideas, ranked by:
-    1) available liquidity (USD), 2) supply APY (both descending).
-    Skips markets the user already supplies (exclude_unique_keys = Morpho uniqueKey set).
-    """
-    excluded = {_norm_market_key(k) for k in (exclude_unique_keys or set()) if k is not None and str(k).strip()}
-
+    """All listed USDC-loan markets normalized for the browse / optimizer UI, ranked by liquidity then supply APY."""
     scored: List[Tuple[float, float, str, Dict[str, Any]]] = []
     for m in candidates:
         st = m.get("state") or {}
         apy = float(st.get("supplyApy") or 0)
-        if apy > MAX_SANE_APY or apy != apy:
+        if apy != apy or apy > MAX_SANE_APY:
             continue
         uk_raw = str(m.get("uniqueKey") or m.get("marketId") or "")
         if not uk_raw.strip():
-            continue
-        if _norm_market_key(uk_raw) in excluded:
             continue
         liq_usd = float(st.get("liquidityAssetsUsd") or 0)
         scored.append((liq_usd, apy, uk_raw, m))
@@ -421,7 +439,7 @@ def build_priority_rebalance_markets(
     scored.sort(key=lambda t: (-t[0], -t[1], t[2].lower()))
 
     out: List[Dict[str, Any]] = []
-    for rank, (_liq_usd, _apy, _uk_raw, m) in enumerate(scored[:max_rows], start=1):
+    for rank, (_liq_usd, _apy, uk_raw, m) in enumerate(scored, start=1):
         st = m.get("state") or {}
         loan = m.get("loanAsset") or {}
         try:
@@ -445,7 +463,8 @@ def build_priority_rebalance_markets(
                 "liquidityAssetsUsd": liq_usd,
                 "liquidityLoanHuman": liq_human,
                 "liquidityUsdc": liq_human if loan_sym == "USDC" else None,
-                "uniqueKey": uk,
+                "uniqueKey": str(uk),
+                "marketId": str(m.get("marketId") or uk),
                 "appUrl": _morpho_market_url(str(uk), chain_id),
             }
         )
@@ -464,12 +483,8 @@ def get_portfolio_page_context(
     positions, vaults = _normalize_positions(user, chain_id)
     positions = _filter_visible_supply_positions(positions)
 
+    # 3d/7d/30d historical supply APYs are lazy-loaded via /lo/positions/history after page paint.
     hist_error: Optional[str] = None
-    if positions:
-        now_ts = int(time.time())
-        mids = [str(p.get("marketId") or "") for p in positions]
-        series_map, hist_error = fetch_historical_supply_apy_by_market(mids, chain_id)
-        attach_historical_supply_apy_averages(positions, series_map, now_ts)
 
     candidates: List[Dict[str, Any]] = []
     cand_error: Optional[str] = None
@@ -478,18 +493,7 @@ def get_portfolio_page_context(
     except Exception as e:
         cand_error = str(e)
 
-    held_morpho_keys: Set[str] = {
-        str(p.get("uniqueKey") or p.get("marketId") or "")
-        for p in positions
-        if (p.get("uniqueKey") or p.get("marketId"))
-    }
-    rebalance_markets = (
-        build_priority_rebalance_markets(
-            candidates, chain_id, exclude_unique_keys=held_morpho_keys
-        )
-        if candidates
-        else []
-    )
+    usdc_markets = build_usdc_markets_browse(candidates, chain_id) if candidates else []
 
     spark_positions: List[Dict[str, Any]] = []
     spark_err_parts: List[str] = []
@@ -535,7 +539,7 @@ def get_portfolio_page_context(
             "total_supply_usd": total_supply,
             "weighted_supply_apy_pct": (w_apy * 100) if w_apy is not None else None,
         },
-        "rebalance_markets": rebalance_markets,
+        "usdc_markets": usdc_markets,
         "candidates_error": cand_error,
         "history_error": hist_error,
         "spark_error": spark_error,

@@ -525,50 +525,87 @@ body.page-portfolio .container-wide {
     color: var(--foreground);
 }
 
-/* Portfolio */
-.hero-portfolio-picker {
+/* Portfolio — vault switcher (buttons) */
+.portfolio-vault-toolbar {
+    margin-top: 1.5rem;
+    text-align: center;
+}
+
+.portfolio-vault-heading {
+    margin: 0 0 0.75rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+}
+
+.portfolio-vault-buttons {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem 0.75rem;
-    margin-top: 1.25rem;
+    gap: 0.5rem 0.625rem;
+    max-width: 52rem;
+    margin-left: auto;
+    margin-right: auto;
 }
 
-.portfolio-vault-label {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--muted-foreground);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-}
-
-.portfolio-vault-select {
-    min-width: min(100%, 16rem);
-    max-width: 22rem;
-    padding: 0.55rem 2rem 0.55rem 0.85rem;
+.portfolio-vault-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.55rem 1.1rem;
+    min-height: 2.5rem;
     font-family: inherit;
-    font-size: 0.9375rem;
-    font-weight: 500;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25;
     color: var(--foreground);
-    background: var(--card);
+    background: linear-gradient(145deg, var(--card) 0%, color-mix(in srgb, var(--card), var(--muted) 6%) 100%);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: calc(var(--radius) + 2px);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
     cursor: pointer;
-    appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2364748b' d='M3 4.5L6 8l3-3.5'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 0.65rem center;
+    transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease, transform 0.12s ease;
 }
 
-.portfolio-vault-select:hover {
-    border-color: color-mix(in srgb, var(--tesseract-blue) 35%, var(--border));
+.portfolio-vault-btn:hover {
+    border-color: color-mix(in srgb, var(--tesseract-blue) 38%, var(--border));
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--tesseract-blue) 12%, transparent);
+    color: var(--tesseract-blue);
 }
 
-.portfolio-vault-select:focus {
+.portfolio-vault-btn:active {
+    transform: scale(0.98);
+}
+
+.portfolio-vault-btn:focus-visible {
     outline: 2px solid color-mix(in srgb, var(--tesseract-blue) 55%, transparent);
     outline-offset: 2px;
+}
+
+.portfolio-vault-btn.is-active {
+    color: var(--tesseract-blue);
+    background: color-mix(in srgb, var(--tesseract-blue) 11%, var(--card));
+    border-color: color-mix(in srgb, var(--tesseract-blue) 35%, var(--border));
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), inset 0 1px 0 color-mix(in srgb, #fff 12%, transparent);
+}
+
+@supports not (color: color-mix(in lab, red, red)) {
+    .portfolio-vault-btn {
+        background: var(--card);
+    }
+    .portfolio-vault-btn:hover {
+        border-color: rgba(17, 96, 173, 0.35);
+        box-shadow: 0 2px 8px rgba(17, 96, 173, 0.12);
+        color: var(--tesseract-blue);
+    }
+    .portfolio-vault-btn.is-active {
+        background: rgba(17, 96, 173, 0.1);
+        border-color: rgba(17, 96, 173, 0.35);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
 }
 
 .address-pill {
@@ -675,6 +712,90 @@ body.portfolio-loading {
     font-size: 0.875rem;
     color: var(--muted-foreground);
     line-height: 1.4;
+}
+
+/* Vaults page */
+.page-vaults .vaults-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem 1.25rem;
+    margin-top: 1.25rem;
+}
+
+.page-vaults .vaults-update-form {
+    margin: 0;
+}
+
+.page-vaults .vaults-updated {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--muted-foreground);
+}
+
+.page-vaults .vaults-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
+}
+
+.page-vaults .vaults-empty {
+    margin: 0 0 0.5rem;
+    padding: 0 0.25rem;
+}
+
+.page-vaults .vaults-table .cell-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    font-size: 0.8125rem;
+}
+
+body.page-vaults .table-container.portfolio-wide .markets-table th,
+body.page-vaults .table-container.portfolio-wide .markets-table td {
+    word-break: normal;
+    overflow-wrap: normal;
+    hyphens: manual;
+    white-space: nowrap;
+}
+
+body.page-vaults .table-container.portfolio-wide .markets-table {
+    min-width: max-content;
+}
+
+.page-vaults .addr-short {
+    cursor: help;
+    border-bottom: 1px dotted color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+}
+
+.page-vaults a.addr-link {
+    color: inherit;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.page-vaults a.addr-link:hover {
+    color: var(--tesseract-blue);
+    border-bottom-color: color-mix(in srgb, var(--tesseract-blue) 55%, transparent);
+}
+
+.page-vaults a.addr-link:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--tesseract-blue) 45%, transparent);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+.page-vaults .vault-symbol-td {
+    max-width: 9rem;
+}
+
+.page-vaults .vault-symbol-pill {
+    min-width: 0;
+    max-width: 100%;
+    display: inline-block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
 }
 
 .hero code,
@@ -829,4 +950,143 @@ body.page-portfolio .table-container.portfolio-wide .markets-table .collateral {
     .section-header {
         padding: 1.25rem 1rem;
     }
+}
+
+/* Optimization + Morpho USDC markets blocks (Lending Optimizers page) */
+.opt-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    padding: 0.75rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--accent-soft);
+}
+
+.opt-summary-pill {
+    font-size: 0.85rem;
+    color: var(--muted-foreground);
+    padding: 0.25rem 0.6rem;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+}
+
+.opt-summary-pill strong {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+#optSumWeight.opt-weight-ok { color: var(--success); }
+#optSumWeight.opt-weight-warn { color: var(--warning); }
+
+.opt-weight-cell { width: 7rem; }
+
+.opt-weight-input {
+    width: 5.5rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--input);
+    border-radius: 0.35rem;
+    background: var(--card);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: right;
+}
+
+.opt-weight-input:focus {
+    outline: none;
+    border-color: var(--ring);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.opt-remove-btn,
+.opt-add-btn {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    border: 1px solid var(--border);
+    padding: 0.3rem 0.7rem;
+    border-radius: 0.35rem;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: filter 0.15s ease;
+}
+
+.opt-add-btn {
+    background: var(--tesseract-blue);
+    color: #fff;
+    border-color: transparent;
+}
+
+.opt-remove-btn:hover:not(:disabled),
+.opt-add-btn:hover:not(:disabled) {
+    filter: brightness(1.05);
+}
+
+.opt-remove-btn:disabled,
+.opt-add-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.opt-row-unresolved {
+    opacity: 0.6;
+}
+
+.opt-empty {
+    text-align: center;
+    padding: 1.5rem 1rem;
+    color: var(--muted-foreground);
+    font-style: italic;
+}
+
+.usdc-markets-tools {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.opt-search-input {
+    min-width: 18rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--input);
+    border-radius: 0.35rem;
+    background: var(--card);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 0.875rem;
+}
+
+.opt-search-input:focus {
+    outline: none;
+    border-color: var(--ring);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cell-action {
+    white-space: nowrap;
+}
+
+.cell-action .link-morpho {
+    margin-left: 0.5rem;
+}
+
+.vmap-badge {
+    display: inline-block;
+    font-size: 0.6rem;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    margin-left: 0.4rem;
+    vertical-align: middle;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 600;
+}
+
+.vmap-badge.is-on-chain {
+    background: var(--secondary);
+    color: var(--muted-foreground);
 }
