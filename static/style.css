@@ -437,6 +437,38 @@ body.page-portfolio .container-wide {
     cursor: not-allowed;
 }
 
+.update-btn-secondary {
+    background: #fff;
+    color: var(--tesseract-blue);
+    border: 1px solid var(--tesseract-blue);
+    text-decoration: none;
+}
+
+.update-btn-secondary:hover:not(:disabled) {
+    background: #f5f8ff;
+    filter: none;
+}
+
+.historical-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--foreground);
+}
+
+.historical-picker select {
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--tesseract-blue);
+    background: #fff;
+    color: var(--tesseract-blue);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
 .table-container {
     overflow-x: auto;
 }
@@ -523,6 +555,87 @@ body.page-portfolio .container-wide {
     font-variant-numeric: tabular-nums;
     font-weight: 500;
     color: var(--foreground);
+}
+
+.cell-right {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.source-link {
+    text-decoration: none;
+    cursor: help;
+}
+
+.source-link:hover {
+    text-decoration: underline;
+}
+
+.section-header-apys {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.apy-badge-caption {
+    font-size: 0.75rem;
+    color: #6b7280;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.info-mark {
+    color: #6b7280;
+    cursor: help;
+    font-size: 0.85em;
+}
+
+.apy-badge {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: 999px;
+    background: #f5f8ff;
+    border: 1px solid #e5e7eb;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.apy-badge-label {
+    font-weight: 600;
+    color: #6b7280;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+}
+
+.apy-badge-value {
+    font-weight: 600;
+}
+
+.apy-pos {
+    color: #16a34a;
+}
+
+.apy-neg {
+    color: #dc2626;
+}
+
+/* Prior-valuation columns (D-1 / D-7 / D-30) — hidden by default, revealed when the
+ * toolbar toggle adds `show-prior-cols` to <body>. Excel export ignores this class
+ * entirely so the columns are always visible there. */
+.col-prior {
+    display: none;
+}
+
+body.show-prior-cols .col-prior {
+    display: table-cell;
 }
 
 /* Portfolio — vault switcher (buttons) */
@@ -1072,21 +1185,3 @@ body.page-portfolio .table-container.portfolio-wide .markets-table .collateral {
     margin-left: 0.5rem;
 }
 
-.vmap-badge {
-    display: inline-block;
-    font-size: 0.6rem;
-    padding: 0.1rem 0.35rem;
-    border-radius: 4px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    margin-left: 0.4rem;
-    vertical-align: middle;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-weight: 600;
-}
-
-.vmap-badge.is-on-chain {
-    background: var(--secondary);
-    color: var(--muted-foreground);
-}

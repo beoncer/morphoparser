@@ -8,149 +8,40 @@ Reads balances, asset metadata, convertToAssets, and share price via JSON-RPC
 from __future__ import annotations
 
 import os
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Tuple
 
-import requests
 from eth_abi import decode
 from eth_abi.exceptions import DecodingError
 
 from spark_lend import _encode_call, _eth_call, _eth_call_soft
 
-VAULT_MAP_BASE = (os.environ.get("VAULT_MAP_URL") or "http://vault-map.tesseract.internal:8765").rstrip("/")
-VAULT_MAP_TIMEOUT_S = 5.0
-_VMAP_TTL_S = 60.0
-_VMAP_CACHE_LOCK = threading.Lock()
-_VMAP_CACHE: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
+
+RPC_ENV_BY_CHAIN: Dict[str, str] = {
+    "ethereum": "ETH_RPC_URL",
+    "base": "BASE_RPC_URL",
+    "arbitrum": "ARBITRUM_RPC_URL",
+    "optimism": "OPTIMISM_RPC_URL",
+}
 
 
-def _fetch_vault_map(vault_address: str, days: int = 30) -> Optional[Dict[str, Any]]:
-    """Tesseract vault-map service: latest share price + hourly APY/realized series. None on any failure."""
-    addr = (vault_address or "").strip().lower()
-    if not addr:
-        return None
-    key = f"{addr}:{days}"
-    now = time.time()
-    with _VMAP_CACHE_LOCK:
-        hit = _VMAP_CACHE.get(key)
-        if hit and (now - hit[0]) < _VMAP_TTL_S:
-            return hit[1]
-    try:
-        r = requests.get(
-            f"{VAULT_MAP_BASE}/vaults/{addr}",
-            params={"days": days},
-            timeout=VAULT_MAP_TIMEOUT_S,
-        )
-        r.raise_for_status()
-        data = r.json()
-    except (requests.RequestException, ValueError):
-        data = None
-    with _VMAP_CACHE_LOCK:
-        _VMAP_CACHE[key] = (now, data)
-    return data
+def _rpc_for_chain(chain: str) -> str:
+    env_name = RPC_ENV_BY_CHAIN.get((chain or "ethereum").strip().lower())
+    if not env_name:
+        return ""
+    return (os.environ.get(env_name) or "").strip()
 
 
-def _avg_realized_apy(snaps: List[Dict[str, Any]], days: int) -> Optional[float]:
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    vals: List[float] = []
-    for s in snaps:
-        ts = s.get("blockTimestamp")
-        if not ts:
-            continue
-        try:
-            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if dt < cutoff:
-            continue
-        raw = s.get("realized_apy_annualized")
-        if raw is None:
-            continue
-        try:
-            vals.append(float(raw))
-        except (TypeError, ValueError):
-            continue
-    if not vals:
-        return None
-    return sum(vals) / len(vals)
-
-
-def _vmap_summary(vmap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {
-        "available": False,
-        "share_price": None,
-        "apy_net": None,
-        "apy_borrow": None,
-        "apy_dest": None,
-        "apy_supply": None,
-        "realized_apy_7d": None,
-        "realized_apy_30d": None,
-        "latest_hour": None,
-        "snapshot_count": 0,
-        "name": None,
-        "strategy_type": None,
-    }
-    if not vmap:
-        return out
-    out["available"] = True
-    snaps = vmap.get("snapshots") or []
-    out["snapshot_count"] = len(snaps)
-    meta = vmap.get("vault") or {}
-    out["name"] = meta.get("name")
-    out["strategy_type"] = meta.get("strategy_type")
-    if not snaps:
-        return out
-
-    def _latest_non_null(field: str) -> Tuple[Optional[float], Optional[str]]:
-        for s in reversed(snaps):
-            raw = s.get(field)
-            if raw is None:
-                continue
-            try:
-                return float(raw), s.get("hour")
-            except (TypeError, ValueError):
-                continue
-        return None, None
-
-    sp, sp_hour = _latest_non_null("share_price")
-    out["share_price"] = sp
-    out["latest_hour"] = sp_hour or snaps[-1].get("hour")
-    out["apy_net"], _ = _latest_non_null("apy_net")
-    out["apy_borrow"], _ = _latest_non_null("apy_borrow")
-    out["apy_dest"], _ = _latest_non_null("apy_dest")
-    out["apy_supply"], _ = _latest_non_null("apy_supply")
-    out["realized_apy_7d"] = _avg_realized_apy(snaps, 7)
-    out["realized_apy_30d"] = _avg_realized_apy(snaps, 30)
-    return out
-
-
-def fetch_position_with_vault_map(rpc_url: str, vault: str, holder: str) -> Dict[str, Any]:
-    """ERC-4626 on-chain read + vault-map enrichment. Share price comes from vault-map when available."""
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_chain = pool.submit(fetch_erc4626_position, rpc_url, vault, holder)
-        f_vmap = pool.submit(_fetch_vault_map, vault)
-        row = f_chain.result()
-        vmap = f_vmap.result()
-    summary = _vmap_summary(vmap)
-    if (
-        summary["share_price"] is not None
-        and row.get("error") is None
-        and row.get("shares_human") is not None
-    ):
-        try:
-            sp = float(summary["share_price"])
-            sh = float(row["shares_human"])
-            row["share_price"] = sp
-            row["assets_human"] = sp * sh
-            row["share_price_source"] = "vault_map"
-        except (TypeError, ValueError):
-            row["share_price_source"] = "on_chain"
-    else:
-        row["share_price_source"] = "on_chain"
-    row["vmap"] = summary
+def fetch_position(
+    rpc_url: str,
+    vault: str,
+    holder: str,
+    chain: str = "ethereum",
+) -> Dict[str, Any]:
+    """ERC-4626 on-chain read; attaches the chain label for display."""
+    row = fetch_erc4626_position(rpc_url, vault, holder)
+    row["chain"] = (chain or "ethereum").strip().lower()
     return row
 
 # category: usdc | eth | btc (display grouping only)
@@ -171,8 +62,44 @@ VAULT_ALLOCATIONS: List[Dict[str, str]] = [
         "holder": "0x6c441a03b149f4CD73EAeC31F10A0f3C952f0dF2",
     },
     {
+        "category": "usdc",
+        "vault": "0xc2a119ea6de75e4b1451330321cb2474eb8d82d4",
+        "holder": "0x6c441a03b149f4CD73EAeC31F10A0f3C952f0dF2",
+    },
+    {
+        "category": "usdc",
+        "vault": "0xaf5372792a29dc6b296d6ffd4aa3386aff8f9bb2",
+        "holder": "0x6c441a03b149f4CD73EAeC31F10A0f3C952f0dF2",
+    },
+    {
+        "category": "usdc",
+        "vault": "0x43a32d4f6c582f281c52393f8f9e5ace1d4a1e68",
+        "holder": "0x6c441a03b149f4CD73EAeC31F10A0f3C952f0dF2",
+    },
+    {
+        "category": "usdc",
+        "vault": "0x888e1d3c509c80e24cab8a4872e164b7e5a6eb10",
+        "holder": "0x6f0f6dd537250352b3ae1443459a642fc89a0277",
+    },
+    {
+        "category": "usdc",
+        "vault": "0xc825779c89120eeef746c51130b362478e181d39",
+        "holder": "0x6f0f6dd537250352b3ae1443459a642fc89a0277",
+    },
+    {
         "category": "eth",
         "vault": "0x378d18EcD80430895Df2c034327edAC16b3f1372",
+        "holder": "0x45ad14f314b579560e6d9136f707633d00a88ce0",
+    },
+    {
+        "category": "eth",
+        "vault": "0xb8a451107a9f87fde481d4d686247d6e43ed715e",
+        "holder": "0x45ad14f314b579560e6d9136f707633d00a88ce0",
+    },
+    {
+        "category": "eth",
+        "chain": "base",
+        "vault": "0xe883426b4fc84a7f5cc86415cabbef43e73a4cc8",
         "holder": "0x45ad14f314b579560e6d9136f707633d00a88ce0",
     },
     {
@@ -254,6 +181,8 @@ def fetch_erc4626_position(rpc_url: str, vault: str, holder: str) -> Dict[str, A
         "share_price": None,
         "assets_raw": None,
         "assets_human": None,
+        "assets_redeem_raw": None,
+        "assets_redeem_human": None,
         "asset_address": "",
         "asset_symbol": "",
         "error": None,
@@ -290,6 +219,18 @@ def fetch_erc4626_position(rpc_url: str, vault: str, holder: str) -> Dict[str, A
         scale_a = float(10**asset_dec) if asset_dec else 1.0
         row["assets_human"] = assets / scale_a
 
+        # previewRedeem applies any vault-level exit fee (e.g. IPOR off-boarding); if absent
+        # or equal to convertToAssets, the vault has no fee and the values stay identical.
+        prev_b = _eth_call_soft(
+            rpc_url,
+            vault,
+            _encode_call("previewRedeem(uint256)", ("uint256",), (shares,)),
+        )
+        if prev_b and len(prev_b) >= 32:
+            redeem_assets = _dec_u256(prev_b)
+            row["assets_redeem_raw"] = str(redeem_assets)
+            row["assets_redeem_human"] = redeem_assets / scale_a
+
         one_share = 10**share_dec
         conv_1_b = _eth_call(
             rpc_url,
@@ -313,18 +254,24 @@ def fetch_erc4626_position(rpc_url: str, vault: str, holder: str) -> Dict[str, A
 
 
 def get_vaults_page_context() -> Dict[str, Any]:
-    rpc = (os.environ.get("ETH_RPC_URL") or "").strip()
+    eth_rpc = (os.environ.get("ETH_RPC_URL") or "").strip()
     out: Dict[str, Any] = {
-        "rpc_configured": bool(rpc),
+        "rpc_configured": bool(eth_rpc),
         "fetch_error": None,
         "updated_iso": None,
         "usdc_rows": [],
         "eth_rows": [],
         "btc_rows": [],
     }
-    if not rpc:
+    if not eth_rpc:
         out["fetch_error"] = "Set ETH_RPC_URL to an Ethereum HTTPS RPC endpoint."
         return out
+
+    missing_chains = sorted({
+        (a.get("chain") or "ethereum").lower()
+        for a in VAULT_ALLOCATIONS
+        if not _rpc_for_chain(a.get("chain") or "ethereum")
+    })
 
     usdc: List[Dict[str, Any]] = []
     eth: List[Dict[str, Any]] = []
@@ -332,11 +279,27 @@ def get_vaults_page_context() -> Dict[str, Any]:
     try:
         n = len(VAULT_ALLOCATIONS)
         with ThreadPoolExecutor(max_workers=max(1, min(n, 8))) as pool:
-            futures = [
-                pool.submit(fetch_position_with_vault_map, rpc, a["vault"], a["holder"])
-                for a in VAULT_ALLOCATIONS
-            ]
-            rows = [f.result() for f in futures]
+            futures = []
+            for a in VAULT_ALLOCATIONS:
+                chain = (a.get("chain") or "ethereum").lower()
+                rpc = _rpc_for_chain(chain)
+                if not rpc:
+                    futures.append(None)
+                    continue
+                futures.append(pool.submit(
+                    fetch_position, rpc, a["vault"], a["holder"], chain
+                ))
+            rows = []
+            for a, fut in zip(VAULT_ALLOCATIONS, futures):
+                if fut is None:
+                    chain = (a.get("chain") or "ethereum").lower()
+                    env_name = RPC_ENV_BY_CHAIN.get(chain, f"{chain.upper()}_RPC_URL")
+                    rows.append({
+                        "vault": a["vault"], "holder": a["holder"], "chain": chain,
+                        "error": f"{env_name} not set",
+                    })
+                else:
+                    rows.append(fut.result())
         for alloc, row in zip(VAULT_ALLOCATIONS, rows):
             cat = (alloc.get("category") or "").strip().lower()
             if cat == "usdc":
@@ -351,4 +314,8 @@ def get_vaults_page_context() -> Dict[str, Any]:
         out["updated_iso"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     except Exception as e:
         out["fetch_error"] = str(e)
+    if missing_chains:
+        hint = ", ".join(RPC_ENV_BY_CHAIN.get(c, f"{c.upper()}_RPC_URL") for c in missing_chains)
+        msg = f"Missing RPC for chain(s): {hint}"
+        out["fetch_error"] = f"{out['fetch_error']} · {msg}" if out.get("fetch_error") else msg
     return out

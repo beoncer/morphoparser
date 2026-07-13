@@ -18,6 +18,7 @@
                 <a class="nav-item" href="/">Markets</a>
                 <a class="nav-item" href="/lo">Lending Optimizers</a>
                 <a class="nav-item active" href="{{ url_for('vaults') }}">Vaults</a>
+                <a class="nav-item" href="{{ url_for('evaluations') }}">Evaluations</a>
             </nav>
         </div>
     </header>
@@ -28,7 +29,7 @@
                 <h2 class="hero-title">Vault positions</h2>
                 <p class="hero-subtitle">ERC4626 share balances, underlying valuations, and share price from on-chain calls (Ethereum mainnet).</p>
                 <div class="vaults-toolbar">
-                    <form class="vaults-update-form" action="{{ url_for('vaults_refresh') }}" method="post">
+                    <form class="vaults-update-form" action="{{ url_for('vaults') }}" method="get">
                         <button type="submit" class="update-btn">Update positions</button>
                     </form>
                     {% if updated_iso %}
@@ -69,14 +70,13 @@
                                     <th>Symbol</th>
                                     <th>Share price</th>
                                     <th>Asset value</th>
-                                    <th title="Latest net strategy APY from vault-map">Net APY</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for r in usdc_rows %}
                                 <tr class="market-row">
                                     {% if r.error %}
-                                    <td colspan="9" class="alert-error">Error: {{ r.error }}</td>
+                                    <td colspan="8" class="alert-error">Error: {{ r.error }}</td>
                                     {% else %}
                                     <td class="cell-mono"><a class="addr-short addr-link" href="https://etherscan.io/address/{{ r.vault }}" target="_blank" rel="noopener noreferrer" title="{{ r.vault }} · Etherscan">{{ r.vault[:6] }}…{{ r.vault[-4:] }}</a></td>
                                     <td class="cell-mono"><a class="addr-short addr-link" href="https://debank.com/profile/{{ r.holder }}" target="_blank" rel="noopener noreferrer" title="{{ r.holder }} · DeBank">{{ r.holder[:6] }}…{{ r.holder[-4:] }}</a></td>
@@ -86,12 +86,8 @@
                                     <td class="vault-symbol-td">
                                         <span class="collateral-symbol vault-symbol-pill"{% if r.symbol %} title="{{ r.symbol }}"{% endif %}>{{ r.symbol or "—" }}</span>
                                     </td>
-                                    <td class="assets">
-                                        {{ "{:,.8f}".format(r.share_price) }} {{ r.asset_symbol or "" }}
-                                        {% if r.share_price_source == "vault_map" %}<span class="vmap-badge" title="Share price from vault-map ({{ r.vmap.latest_hour }})">vmap</span>{% else %}<span class="vmap-badge is-on-chain" title="vault-map unavailable; using on-chain convertToAssets">chain</span>{% endif %}
-                                    </td>
+                                    <td class="assets">{{ "{:,.8f}".format(r.share_price) }} {{ r.asset_symbol or "" }}</td>
                                     <td class="assets">{{ "{:,.6f}".format(r.assets_human) }} {{ r.asset_symbol or "" }}</td>
-                                    <td class="apy">{% if r.vmap.apy_net is not none %}<span title="supply {{ '%.2f'|format((r.vmap.apy_supply or 0) * 100) }}% · borrow {{ '%.2f'|format((r.vmap.apy_borrow or 0) * 100) }}% · dest {{ '%.2f'|format((r.vmap.apy_dest or 0) * 100) }}%">{{ "%.2f"|format(r.vmap.apy_net * 100) }}%</span>{% else %}—{% endif %}</td>
                                     {% endif %}
                                 </tr>
                                 {% endfor %}
@@ -125,14 +121,13 @@
                                     <th>Symbol</th>
                                     <th>Share price</th>
                                     <th>Asset value</th>
-                                    <th title="Latest net strategy APY from vault-map">Net APY</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for r in eth_rows %}
                                 <tr class="market-row">
                                     {% if r.error %}
-                                    <td colspan="9" class="alert-error">Error: {{ r.error }}</td>
+                                    <td colspan="8" class="alert-error">Error: {{ r.error }}</td>
                                     {% else %}
                                     <td class="cell-mono"><a class="addr-short addr-link" href="https://etherscan.io/address/{{ r.vault }}" target="_blank" rel="noopener noreferrer" title="{{ r.vault }} · Etherscan">{{ r.vault[:6] }}…{{ r.vault[-4:] }}</a></td>
                                     <td class="cell-mono"><a class="addr-short addr-link" href="https://debank.com/profile/{{ r.holder }}" target="_blank" rel="noopener noreferrer" title="{{ r.holder }} · DeBank">{{ r.holder[:6] }}…{{ r.holder[-4:] }}</a></td>
@@ -142,12 +137,8 @@
                                     <td class="vault-symbol-td">
                                         <span class="collateral-symbol vault-symbol-pill"{% if r.symbol %} title="{{ r.symbol }}"{% endif %}>{{ r.symbol or "—" }}</span>
                                     </td>
-                                    <td class="assets">
-                                        {{ "{:,.8f}".format(r.share_price) }} {{ r.asset_symbol or "" }}
-                                        {% if r.share_price_source == "vault_map" %}<span class="vmap-badge" title="Share price from vault-map ({{ r.vmap.latest_hour }})">vmap</span>{% else %}<span class="vmap-badge is-on-chain" title="vault-map unavailable; using on-chain convertToAssets">chain</span>{% endif %}
-                                    </td>
+                                    <td class="assets">{{ "{:,.8f}".format(r.share_price) }} {{ r.asset_symbol or "" }}</td>
                                     <td class="assets">{{ "{:,.6f}".format(r.assets_human) }} {{ r.asset_symbol or "" }}</td>
-                                    <td class="apy">{% if r.vmap.apy_net is not none %}<span title="supply {{ '%.2f'|format((r.vmap.apy_supply or 0) * 100) }}% · borrow {{ '%.2f'|format((r.vmap.apy_borrow or 0) * 100) }}% · dest {{ '%.2f'|format((r.vmap.apy_dest or 0) * 100) }}%">{{ "%.2f"|format(r.vmap.apy_net * 100) }}%</span>{% else %}—{% endif %}</td>
                                     {% endif %}
                                 </tr>
                                 {% endfor %}
@@ -181,14 +172,13 @@
                                     <th>Symbol</th>
                                     <th>Share price</th>
                                     <th>Asset value</th>
-                                    <th title="Latest net strategy APY from vault-map">Net APY</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for r in btc_rows %}
                                 <tr class="market-row">
                                     {% if r.error %}
-                                    <td colspan="9" class="alert-error">Error: {{ r.error }}</td>
+                                    <td colspan="8" class="alert-error">Error: {{ r.error }}</td>
                                     {% else %}
                                     <td class="cell-mono"><a class="addr-short addr-link" href="https://etherscan.io/address/{{ r.vault }}" target="_blank" rel="noopener noreferrer" title="{{ r.vault }} · Etherscan">{{ r.vault[:6] }}…{{ r.vault[-4:] }}</a></td>
                                     <td class="cell-mono"><a class="addr-short addr-link" href="https://debank.com/profile/{{ r.holder }}" target="_blank" rel="noopener noreferrer" title="{{ r.holder }} · DeBank">{{ r.holder[:6] }}…{{ r.holder[-4:] }}</a></td>
@@ -198,12 +188,8 @@
                                     <td class="vault-symbol-td">
                                         <span class="collateral-symbol vault-symbol-pill"{% if r.symbol %} title="{{ r.symbol }}"{% endif %}>{{ r.symbol or "—" }}</span>
                                     </td>
-                                    <td class="assets">
-                                        {{ "{:,.8f}".format(r.share_price) }} {{ r.asset_symbol or "" }}
-                                        {% if r.share_price_source == "vault_map" %}<span class="vmap-badge" title="Share price from vault-map ({{ r.vmap.latest_hour }})">vmap</span>{% else %}<span class="vmap-badge is-on-chain" title="vault-map unavailable; using on-chain convertToAssets">chain</span>{% endif %}
-                                    </td>
+                                    <td class="assets">{{ "{:,.8f}".format(r.share_price) }} {{ r.asset_symbol or "" }}</td>
                                     <td class="assets">{{ "{:,.6f}".format(r.assets_human) }} {{ r.asset_symbol or "" }}</td>
-                                    <td class="apy">{% if r.vmap.apy_net is not none %}<span title="supply {{ '%.2f'|format((r.vmap.apy_supply or 0) * 100) }}% · borrow {{ '%.2f'|format((r.vmap.apy_borrow or 0) * 100) }}% · dest {{ '%.2f'|format((r.vmap.apy_dest or 0) * 100) }}%">{{ "%.2f"|format(r.vmap.apy_net * 100) }}%</span>{% else %}—{% endif %}</td>
                                     {% endif %}
                                 </tr>
                                 {% endfor %}

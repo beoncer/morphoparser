@@ -4,7 +4,7 @@ Morpho USDC Markets Web Dashboard
 Simple Flask frontend for displaying market data
 """
 
-from flask import Flask, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, jsonify, redirect, render_template, request, url_for
 
 import csv
 import json
@@ -12,6 +12,7 @@ import os
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from morpho_portfolio import (
@@ -23,6 +24,7 @@ from morpho_portfolio import (
     get_portfolio_page_context,
 )
 from vault_positions import get_vaults_page_context
+from evaluations import capture_snapshot, get_evaluations_page_context
 
 OPTIMIZATION_STATE_PATH = "/tmp/morpho_optimization_state.json"
 _optimization_lock = threading.Lock()
@@ -262,6 +264,39 @@ def format_currency(amount: float) -> str:
 app = Flask(__name__)
 
 
+def _start_evaluations_scheduler() -> None:
+    """Daily snapshot at 00:00:00 UTC.
+
+    Both gunicorn workers instantiate this; capture_snapshot is idempotent per UTC date,
+    so only the first worker to fire writes — others observe already_captured and no-op.
+    Disable with EVALUATIONS_SCHEDULER=0.
+    """
+    if (os.environ.get("EVALUATIONS_SCHEDULER") or "1").strip() == "0":
+        return
+    try:
+        from apscheduler.schedulers.background import BackgroundScheduler
+        from apscheduler.triggers.cron import CronTrigger
+    except ImportError:
+        print("[evaluations] APScheduler not installed; daily snapshots disabled.")
+        return
+
+    scheduler = BackgroundScheduler(timezone="UTC", daemon=True)
+    scheduler.add_job(
+        capture_snapshot,
+        CronTrigger(hour=0, minute=0, second=0, timezone="UTC"),
+        id="evaluations_daily_snapshot",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.start()
+    app.config["EVALUATIONS_SCHEDULER"] = scheduler
+
+
+_start_evaluations_scheduler()
+
+
 @app.route('/')
 def index():
     """Main dashboard page."""
@@ -492,13 +527,91 @@ def vaults():
     return render_template("vaults.html", **ctx)
 
 
-@app.route("/vaults/refresh", methods=["POST"])
-def vaults_refresh():
-    """Force a re-fetch from VAULT_MAP_URL by clearing the in-memory vault-map cache."""
-    import vault_positions as vp
-    with vp._VMAP_CACHE_LOCK:
-        vp._VMAP_CACHE.clear()
-    return redirect(url_for("vaults"))
+@app.route("/evaluations/refresh", methods=["POST"])
+def evaluations_refresh():
+    """Force fresh data on every source by busting in-memory caches, then re-render."""
+    import aave
+    import auto_vault
+    import avalanche
+    import bitcoin
+    import dinero
+    import flare
+    import ipor
+    import kamino
+    import merkl
+    import morpho_portfolio
+    import zerion
+
+    zerion._CACHE.clear()
+    zerion._PRICE_CACHE.clear()
+    merkl._CACHE.clear()
+    kamino._CACHE.clear()
+    flare._CACHE.clear()
+    dinero._CACHE.clear()
+    morpho_portfolio._CACHE.clear()
+    avalanche._CACHE.clear()
+    bitcoin._CACHE.clear()
+    ipor._CACHE.clear()
+    auto_vault._CACHE.clear()
+    aave._CACHE.clear()
+    return redirect(url_for("evaluations"))
+
+
+@app.route("/evaluations")
+def evaluations():
+    """Aggregated portfolio evaluations grouped by USDC/ETH/BTC."""
+    ctx = get_evaluations_page_context()
+    return render_template("evaluations.html", **ctx)
+
+
+@app.route("/evaluations/export.xlsx")
+def evaluations_export():
+    """Download all positions as a structured Excel workbook.
+
+    With `?date=YYYY-MM-DD`, downloads the snapshot for that historical day.
+    Without any query, downloads the current live state."""
+    from evaluations_export import build_evaluations_xlsx
+    date_q = (request.args.get("date") or "").strip()
+    if date_q:
+        from evaluations import get_snapshot_ctx_by_date
+        ctx = get_snapshot_ctx_by_date(date_q)
+        if not ctx:
+            return Response(f"No snapshot found for {date_q}", status=404)
+        xlsx_bytes = build_evaluations_xlsx(ctx)
+        filename = f"tesseract-evaluations-{date_q}.xlsx"
+    else:
+        ctx = get_evaluations_page_context()
+        xlsx_bytes = build_evaluations_xlsx(ctx)
+        filename = f"tesseract-evaluations-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}.xlsx"
+    return Response(
+        xlsx_bytes,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.route("/evaluations/daily-tab.xlsx")
+def evaluations_daily_tab():
+    """Preview the shape of one daily tab (USDC + ETH + BTC stacked in a single sheet
+    named by today's UTC date). Same layout the scheduled SharePoint push will use."""
+    from evaluations_export import build_daily_tab_xlsx
+    ctx = get_evaluations_page_context()
+    xlsx_bytes = build_daily_tab_xlsx(ctx)
+    date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    filename = f"tesseract-daily-tab-{date_str}.xlsx"
+    return Response(
+        xlsx_bytes,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.route("/evaluations/snapshot", methods=["POST"])
+def evaluations_snapshot():
+    """Manually trigger a snapshot capture (idempotent per UTC date unless force=1)."""
+    force = (request.args.get("force") or request.form.get("force") or "").strip() == "1"
+    result = capture_snapshot(force=force)
+    return jsonify({"ok": True, **result})
 
 
 @app.route('/update-data')
@@ -531,4 +644,5 @@ if __name__ == '__main__':
     print("Open your browser and go to: http://localhost:8080")
     print("Lending Optimizers view: http://localhost:8080/lo")
     print("Vaults view: http://localhost:8080/vaults")
+    print("Evaluations view: http://localhost:8080/evaluations")
     app.run(debug=True, host='0.0.0.0', port=8080)

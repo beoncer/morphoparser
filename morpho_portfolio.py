@@ -58,7 +58,6 @@ query UserPortfolio($chainId: Int!, $address: String!) {
     address
     marketPositions {
       market {
-        uniqueKey
         marketId
         morphoBlue { chain { id network } }
         loanAsset { symbol address decimals }
@@ -95,7 +94,6 @@ query ListedLoanMarkets($first: Int!, $skip: Int!, $chainId: Int!, $loan: [Strin
     where: { chainId_in: [$chainId], loanAssetAddress_in: $loan, listed: true }
   ) {
     items {
-      uniqueKey
       marketId
       collateralAsset { symbol }
       loanAsset { symbol address decimals }
@@ -289,6 +287,41 @@ def attach_combined_supply_weights(
 def fetch_user_portfolio(address: str, chain_id: int = 1) -> Optional[Dict[str, Any]]:
     data = _post(USER_QUERY, {"chainId": chain_id, "address": address})
     return data.get("userByAddress")
+
+
+USER_V2_VAULT_QUERY = """
+query UserVaultV2Positions($chainId: Int!, $address: String!) {
+  userByAddress(chainId: $chainId, address: $address) {
+    address
+    vaultV2Positions {
+      shares
+      assets
+      assetsUsd
+      vault {
+        address
+        name
+        symbol
+        asset { symbol address decimals }
+        sharePrice
+      }
+    }
+  }
+}
+"""
+
+
+@_ttl_cache(ttl_seconds=60)
+def fetch_user_vault_v2_positions(address: str, chain_id: int = 1) -> List[Dict[str, Any]]:
+    """Morpho V2 vault positions (separate API from the legacy `marketPositions` / `vaultPositions`).
+    V2 vaults are the new allocator-orchestrated vaults like Hyperithm cbBTC Apex on Monad."""
+    try:
+        data = _post(USER_V2_VAULT_QUERY, {"chainId": chain_id, "address": address})
+    except Exception:
+        return []
+    user = data.get("userByAddress") if data else None
+    if not user:
+        return []
+    return user.get("vaultV2Positions") or []
 
 
 @_ttl_cache(ttl_seconds=60)

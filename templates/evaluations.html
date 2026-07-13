@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tesseract Earn Vaults — Evaluations</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="tess-app bg-glossy page-vaults">
+    <header class="header">
+        <div class="container-wide">
+            <a href="/" class="logo">
+                <img class="logo-img" src="https://app.tesseract.fi/tesseract-gradient-logo.png" width="120" height="36" alt="Tesseract">
+            </a>
+            <nav class="nav">
+                <a class="nav-item" href="/">Markets</a>
+                <a class="nav-item" href="/lo">Lending Optimizers</a>
+                <a class="nav-item" href="{{ url_for('vaults') }}">Vaults</a>
+                <a class="nav-item active" href="{{ url_for('evaluations') }}">Evaluations</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="main">
+        <div class="container-wide">
+            <section class="hero">
+                <h2 class="hero-title">Portfolio evaluations</h2>
+                <p class="hero-subtitle">All positions grouped by USDC, ETH and BTC portfolios. Daily snapshots persist at 00:00 UTC.</p>
+                <div class="vaults-toolbar">
+                    <form class="vaults-update-form" action="{{ url_for('evaluations_refresh') }}" method="post">
+                        <button type="submit" class="update-btn">Update positions</button>
+                    </form>
+                    <a class="update-btn update-btn-secondary" href="{{ url_for('evaluations_export') }}">Download Excel</a>
+                    <button type="button" id="toggle-prior-cols" class="update-btn update-btn-secondary" onclick="const on=document.body.classList.toggle('show-prior-cols');this.textContent=on?'Hide D-1 / D-7 / D-30':'Show D-1 / D-7 / D-30';">Show D-1 / D-7 / D-30</button>
+                    {% if snapshot_dates %}
+                    <div class="historical-picker">
+                        <label for="historical-date">Historical snapshot:</label>
+                        <select id="historical-date" onchange="if(this.value){window.location.href='{{ url_for('evaluations_export') }}?date=' + this.value;this.selectedIndex=0;}">
+                            <option value="">Pick a date…</option>
+                            {% for d in snapshot_dates %}
+                            <option value="{{ d }}">{{ d }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
+                    {% if updated_iso %}
+                    <p class="vaults-updated">Last loaded: <strong>{{ updated_iso }}</strong></p>
+                    {% endif %}
+                    {% if last_snapshot_iso %}
+                    <p class="vaults-updated">Last snapshot (UTC): <strong>{{ last_snapshot_iso }}</strong> · total snapshots: <strong>{{ snapshot_count }}</strong>{% if snapshot_oldest_date %} · oldest: <strong>{{ snapshot_oldest_date }}</strong>{% endif %}{% if snapshot_storage_path %} · <span title="Set EVALUATIONS_SNAPSHOTS_PATH env var to persist across EB redeploys">stored at <code class="inline-code">{{ snapshot_storage_path }}</code></span>{% endif %}</p>
+                    {% else %}
+                    <p class="vaults-updated">No daily snapshot recorded yet.</p>
+                    {% endif %}
+                </div>
+            </section>
+
+            {% if fetch_error %}
+            <section class="markets-section">
+                <p class="alert-error">{{ fetch_error }}</p>
+                {% if not rpc_configured %}
+                <p class="hero-subtitle hero-subtitle-tight">Set <code class="inline-code">ETH_RPC_URL</code> on the server (Elastic Beanstalk → Configuration → Environment properties).</p>
+                {% endif %}
+            </section>
+            {% endif %}
+
+            <div class="vaults-grid">
+                {% for group in groups %}
+                <section class="markets-section vaults-category">
+                    <div class="section-header">
+                        <div class="section-header-content">
+                            <div>
+                                <h3 class="section-title">{{ group.title }}</h3>
+                                <p class="section-subtitle">{{ group.subtitle }}</p>
+                            </div>
+                            <div class="section-header-meta">
+                                {% if group.total_assets is not none %}
+                                <span class="section-header-meta-label">Total</span>
+                                <span class="section-header-meta-value">{{ "{:,.4f}".format(group.total_assets) }} {{ group.unit }}</span>
+                                {% else %}
+                                <span class="section-header-meta-label">Positions</span>
+                                <span class="section-header-meta-value">{{ group.rows|length }}</span>
+                                {% endif %}
+                                <div class="section-header-apys" title="Annualized average yield: (portfolio_total_now / portfolio_total_N_days_ago − 1) × 365/N, read from persisted daily snapshots. Robust to internal reshuffles (row merges, dedup fixes) because those don't move the portfolio total. Skipped when |APY| > 300% (deposit/withdrawal to the group).">
+                                    <span class="apy-badge-caption">Annualized avg APY <span class="info-mark">ⓘ</span></span>
+                                    {% for label, key in [('1D', 'apy_1d'), ('7D', 'apy_7d'), ('30D', 'apy_30d')] %}
+                                    <span class="apy-badge {% if group[key] is defined and group[key] is not none %}{% if group[key] >= 0 %}apy-pos{% else %}apy-neg{% endif %}{% endif %}">
+                                        <span class="apy-badge-label">{{ label }}</span>
+                                        <span class="apy-badge-value">{% if group[key] is defined and group[key] is not none %}{{ "%+.2f%%"|format(group[key] * 100) }}{% else %}—{% endif %}</span>
+                                    </span>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    {% if group.rows %}
+                    <div class="table-container portfolio-wide">
+                        <table class="markets-table vaults-table">
+                            <thead>
+                                <tr>
+                                    <th title="Hover the source pill for provenance details (where this number was fetched from and how to verify it).">Source</th>
+                                    <th>Holder</th>
+                                    <th>Network</th>
+                                    <th>Strategy name</th>
+                                    <th class="cell-right" title="Vault share balance held by the wallet (blank for non-vault positions).">Shares</th>
+                                    <th class="cell-right" title="Assets per share (convertToAssets(1 share)) — blank when not applicable.">Share price</th>
+                                    <th>Asset value</th>
+                                    <th class="cell-right">Allocation %</th>
+                                    <th class="cell-right" title="Annualized average APY = (current / prior_1d − 1) × 365. Skipped when the delta looks like a deposit or withdrawal (|APY| > 300%).">1D APY <span class="info-mark">ⓘ</span></th>
+                                    <th class="cell-right" title="Annualized average APY = (current / prior_7d − 1) × (365 / 7).">7D APY <span class="info-mark">ⓘ</span></th>
+                                    <th class="cell-right" title="Annualized average APY = (current / prior_30d − 1) × (365 / 30).">30D APY <span class="info-mark">ⓘ</span></th>
+                                    <th class="cell-right col-prior" title="Balance from the daily snapshot ~1 day ago. Denominator for the 1D APY calc.">D-1 valuation</th>
+                                    <th class="cell-right col-prior" title="Balance from the daily snapshot ~7 days ago.">D-7 valuation</th>
+                                    <th class="cell-right col-prior" title="Balance from the daily snapshot ~30 days ago.">D-30 valuation</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for r in group.rows %}
+                                <tr class="market-row">
+                                    {% if r.error %}
+                                    <td colspan="14" class="alert-error">Error: {{ r.error }}</td>
+                                    {% else %}
+                                    <td>{% if r.provenance_url %}<a href="{{ r.provenance_url }}" target="_blank" rel="noopener noreferrer" class="collateral-symbol source-link"{% if r.provenance %} title="{{ r.provenance }}"{% endif %}>{{ r.source }} ↗</a>{% else %}<span class="collateral-symbol"{% if r.provenance %} title="{{ r.provenance }}"{% endif %}>{{ r.source }}</span>{% endif %}</td>
+                                    <td class="cell-mono"><a class="addr-short addr-link" href="https://debank.com/profile/{{ r.holder }}" target="_blank" rel="noopener noreferrer" title="{{ r.holder }} · DeBank">{{ r.holder[:6] }}…{{ r.holder[-4:] }}</a></td>
+                                    <td>{{ (r.chain or 'ethereum')|replace('_',' ')|title }}</td>
+                                    <td>{{ r.strategy_name or "—" }}</td>
+                                    <td class="cell-right"{% if r.shares_symbol %} title="{{ r.shares_symbol }}"{% endif %}>{% if r.shares_human is defined and r.shares_human is not none %}{{ "{:,.6f}".format(r.shares_human) }}{% else %}—{% endif %}</td>
+                                    <td class="cell-right">{% if r.share_price is defined and r.share_price is not none %}{{ "{:,.8f}".format(r.share_price) }}{% else %}—{% endif %}</td>
+                                    <td class="assets"{% set tip = [] %}{% if r.offboarding_fee_pct is defined and r.offboarding_fee_pct is not none %}{% set _ = tip.append("Off-boarding fee deducted: -" ~ "%.2f"|format(r.offboarding_fee_pct) ~ "%") %}{% endif %}{% if r.rewards_breakdown is defined and r.rewards_breakdown %}{% set _ = tip.append("Tokens: " ~ r.rewards_breakdown) %}{% endif %}{% if r.assets_native is defined and r.assets_native is not none and r.assets_native_symbol %}{% set _ = tip.append("Native: " ~ "{:,.6f}".format(r.assets_native) ~ " " ~ r.assets_native_symbol) %}{% endif %}{% if tip %} title="{{ tip|join(' · ') }}"{% endif %}>{{ "{:,.6f}".format(r.assets_human) }} {{ r.asset_symbol or "" }}</td>
+                                    <td class="cell-right">{% if group.total_assets and r.assets_human is not none and group.total_assets > 0 %}{{ "%.2f"|format(100 * r.assets_human / group.total_assets) }}%{% else %}—{% endif %}</td>
+                                    <td class="cell-right {% if r.realized_apy_1d is defined and r.realized_apy_1d is not none %}{% if r.realized_apy_1d >= 0 %}apy-pos{% else %}apy-neg{% endif %}{% endif %}">{% if r.realized_apy_1d is defined and r.realized_apy_1d is not none %}{{ "%+.2f%%"|format(r.realized_apy_1d * 100) }}{% else %}—{% endif %}</td>
+                                    <td class="cell-right {% if r.realized_apy_7d is defined and r.realized_apy_7d is not none %}{% if r.realized_apy_7d >= 0 %}apy-pos{% else %}apy-neg{% endif %}{% endif %}">{% if r.realized_apy_7d is defined and r.realized_apy_7d is not none %}{{ "%+.2f%%"|format(r.realized_apy_7d * 100) }}{% else %}—{% endif %}</td>
+                                    <td class="cell-right {% if r.realized_apy_30d is defined and r.realized_apy_30d is not none %}{% if r.realized_apy_30d >= 0 %}apy-pos{% else %}apy-neg{% endif %}{% endif %}">{% if r.realized_apy_30d is defined and r.realized_apy_30d is not none %}{{ "%+.2f%%"|format(r.realized_apy_30d * 100) }}{% else %}—{% endif %}</td>
+                                    <td class="cell-right col-prior">{% if r.prior_1d is defined and r.prior_1d is not none %}{{ "{:,.6f}".format(r.prior_1d) }} {{ group.unit }}{% else %}—{% endif %}</td>
+                                    <td class="cell-right col-prior">{% if r.prior_7d is defined and r.prior_7d is not none %}{{ "{:,.6f}".format(r.prior_7d) }} {{ group.unit }}{% else %}—{% endif %}</td>
+                                    <td class="cell-right col-prior">{% if r.prior_30d is defined and r.prior_30d is not none %}{{ "{:,.6f}".format(r.prior_30d) }} {{ group.unit }}{% else %}—{% endif %}</td>
+                                    {% endif %}
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <p class="section-subtitle vaults-empty">No {{ group.code }} positions configured.</p>
+                    {% endif %}
+                </section>
+                {% endfor %}
+            </div>
+        </div>
+    </main>
+
+    <footer class="footer">
+        <div class="container-wide">
+            <p>Evaluations · daily snapshots persisted at 00:00 UTC · UI aligned with <a class="link-morpho" href="https://app.tesseract.fi/" target="_blank" rel="noopener">Tesseract Earn Vaults</a></p>
+        </div>
+    </footer>
+</body>
+</html>
