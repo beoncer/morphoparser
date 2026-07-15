@@ -308,10 +308,18 @@ def index():
         morpho_metrics['total_borrow_assets_formatted'] = format_currency(morpho_metrics['total_borrow_assets'])
         morpho_metrics['total_tvl_formatted'] = format_currency(morpho_metrics['total_tvl'])
 
+    # Aave V3 Ethereum USDC supply rate — shown alongside the Morpho markets for
+    # comparison. On-chain read (cached 120s inside aave.py), so extra load is trivial.
+    from aave import fetch_aave_v3_supply_rate
+    aave_apr, aave_apy, aave_err = fetch_aave_v3_supply_rate("USDC")
+
     return render_template(
         'index.html',
         morpho_markets=morpho_markets,
         morpho_metrics=morpho_metrics,
+        aave_usdc_apr=aave_apr,
+        aave_usdc_apy=aave_apy,
+        aave_usdc_err=aave_err,
     )
 
 

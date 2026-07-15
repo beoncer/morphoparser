@@ -1,10 +1,9 @@
 """
-Aave V3 on-chain debt reader.
-
-Read the wallet's variable-debt-token balance for a given asset — `balanceOf` on the
-Aave V3 variable-debt token returns the current outstanding debt (including accrued
-interest). Used by the leveraged-BTC-strategy aggregator in `evaluations.py` to net
-the wallet's Aave WETH debt against its stETH-looping position.
+Aave V3 on-chain readers:
+  - `fetch_aave_v3_debt(wallet, asset)` — variable-debt-token balance (used by the
+    leveraged-BTC-strategy aggregator to net stETH looping against WETH debt).
+  - `fetch_aave_v3_supply_rate(asset)` — supply APY for the underlying asset (used on
+    the markets dashboard alongside Morpho markets for comparison).
 """
 
 from __future__ import annotations
@@ -88,3 +87,63 @@ def fetch_aave_v3_debt(wallet: str, asset_symbol: str = "WETH") -> Tuple[Optiona
     with _CACHE_LOCK:
         _CACHE[key] = (now, debt, None)
     return debt, None
+
+
+# Aave V3 Ethereum Pool contract — single entry point for all reserve reads.
+AAVE_V3_ETH_POOL = "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2"
+
+# Underlying-asset addresses for the assets whose supply rates we surface. Lowercased.
+AAVE_V3_ETH_UNDERLYING: Dict[str, str] = {
+    "USDC": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "USDT": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    "WBTC": "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",
+    "WETH": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+    "DAI":  "0x6b175474e89094c44da98b954eedeac495271d0f",
+}
+
+_RAY = 10 ** 27
+_SECONDS_PER_YEAR = 31_536_000
+
+
+def fetch_aave_v3_supply_rate(asset_symbol: str = "USDC") -> Tuple[Optional[float], Optional[float], Optional[str]]:
+    """Fetch Aave V3 Ethereum's live supply rate for `asset_symbol`.
+
+    Returns (apr, apy, error). Both are decimal fractions (0.05 = 5%).
+    APR is the raw `currentLiquidityRate` (ray-encoded, annualized). APY compounds
+    that rate per-second across a year:  APY = (1 + APR/SECONDS_PER_YEAR)^SPY − 1.
+
+    Uses `Pool.getReserveData(underlying)` — the returned struct is ABI-encoded with
+    each field padded to a 32-byte slot. `currentLiquidityRate` is field #3 (offset 64)."""
+    underlying = AAVE_V3_ETH_UNDERLYING.get(asset_symbol)
+    if not underlying:
+        return None, None, f"unknown Aave asset {asset_symbol!r}"
+
+    key = f"rate|{asset_symbol}"
+    now = time.time()
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+        if hit and (now - hit[0]) < _TTL_S:
+            # cache tuple layout for rate reads: (timestamp, apr, apy, err)
+            _, apr, apy, err = hit
+            return apr, apy, err
+
+    arg = underlying[2:].lower().rjust(64, "0")
+    result = _eth_call(AAVE_V3_ETH_POOL, "0x35ea6a75" + arg)  # getReserveData(address)
+    if not result or not result.startswith("0x"):
+        return None, None, "Aave Pool RPC read failed"
+    hex_body = result[2:]
+    # currentLiquidityRate = bytes 64..96 in the ABI-encoded struct.
+    if len(hex_body) < 96 * 2:
+        return None, None, "Aave getReserveData return too short"
+    try:
+        rate_ray = int(hex_body[128:192], 16)
+    except ValueError:
+        return None, None, "Aave getReserveData decode failed"
+
+    apr = rate_ray / _RAY
+    # Compound APR per-second to get APY. `(1 + r/n)^n − 1` with n = seconds/year.
+    apy = (1.0 + apr / _SECONDS_PER_YEAR) ** _SECONDS_PER_YEAR - 1.0
+
+    with _CACHE_LOCK:
+        _CACHE[key] = (now, apr, apy, None)
+    return apr, apy, None

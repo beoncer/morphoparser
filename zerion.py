@@ -34,6 +34,30 @@ def _impl_for_chain(fungible_info: Dict[str, Any], chain: str) -> Optional[Dict[
     return None
 
 
+# Aave V3 aTokens are rebasing supply receipts — their balance is *always* 1:1 with the
+# underlying (aEthWBTC has the same economic value as WBTC). But Zerion sometimes reports
+# the aToken's USD price from a slightly different source than the underlying's price,
+# creating a tiny ratio drift (e.g. 0.21% for aEthWBTC → WBTC) when `_to_anchor_units`
+# divides value_usd (numerator uses aToken price) by the anchor price (denominator uses
+# underlying price).
+#
+# Pinning `asset_address` on these rows to the UNDERLYING address forces `_to_anchor_units`
+# to use `price_map[underlying]` for the numerator too — so the ratio cancels to exact 1:1.
+# Same trick we use for BTC.b / avBTC / sentBTC.
+#
+# When a new aToken appears in a portfolio, add its (aToken → underlying) mapping here.
+A_TOKEN_UNDERLYING: Dict[str, str] = {
+    # Aave V3 Ethereum aTokens
+    "0x5ee5bf7ae06d1be5997a1a72006fe6c607ec6de8": "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",  # aEthWBTC → WBTC
+    "0x4d5f47fa6a74757f35c14fd3a6ef8e3c9bc514e8": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",  # aEthWETH → WETH
+    "0x98c23e9d8f34fefb1b7bd6a91b7ff122f4e16f5c": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",  # aEthUSDC → USDC
+    "0x23878914efe38d27c4d67ab83ed1b93a74d4086a": "0xdac17f958d2ee523a2206206994597c13d831ec7",  # aEthUSDT → USDT
+    "0x018008bfb33d285247a21d44e50697654f754e63": "0x6b175474e89094c44da98b954eedeac495271d0f",  # aEthDAI → DAI
+    "0x4f5923fc5fd4a93352581b38b7cd26943012decf": "0x4c9edd5852cd905f086c759e8383e09bff1e68b3",  # aEthUSDe → USDe
+    "0x0b925ed163218f6662a35e0f0371ac234f9e9371": "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",  # aEthwstETH → wstETH
+}
+
+
 def _normalize(item: Dict[str, Any], chain: str = "ethereum") -> Optional[Dict[str, Any]]:
     """Reduce a Zerion `data[i]` into the row shape used by the Evaluations page.
 
@@ -51,20 +75,33 @@ def _normalize(item: Dict[str, Any], chain: str = "ethereum") -> Optional[Dict[s
     except (TypeError, ValueError):
         amount = None
     value_usd = attrs.get("value")
+    share_price = attrs.get("price")
     impl_addr_raw = impl.get("address") or ""
+    impl_addr_lower = impl_addr_raw.lower()
+    # Pin aToken rows to their underlying so `_to_anchor_units` doesn't apply the tiny
+    # Zerion price-source drift between aToken and underlying (see A_TOKEN_UNDERLYING).
+    # We must ALSO clear the row's value_usd + share_price (Zerion set them via the
+    # aToken price), otherwise `_to_anchor_units` uses value_usd directly and the drift
+    # comes right back. With both cleared, Path 2 falls through to the asset_address
+    # price lookup — which resolves to the underlying's price, cancelling the ratio.
+    asset_address = A_TOKEN_UNDERLYING.get(impl_addr_lower, "")
+    if asset_address:
+        value_usd = None
+        share_price = None
     return {
         "source": "Wallet",
-        "vault": impl_addr_raw.lower(),
+        "vault": impl_addr_lower,
         "vault_native_case": impl_addr_raw,
         "holder": "",  # filled in by caller (Zerion response doesn't repeat the wallet address)
-        "share_token": impl_addr_raw.lower(),
+        "share_token": impl_addr_lower,
         "strategy_name": fi.get("name") or fi.get("symbol") or "",
         "vault_name": fi.get("name") or "",
         "symbol": fi.get("symbol") or "",
         "asset_symbol": fi.get("symbol") or "",
+        "asset_address": asset_address,
         "shares_human": amount,
         "assets_human": amount,
-        "share_price": attrs.get("price"),
+        "share_price": share_price,
         "share_price_source": "zerion",
         "value_usd": value_usd,
         "position_type": attrs.get("position_type"),

@@ -48,6 +48,13 @@
                         <p class="metric-label">Avg Supply APY</p>
                     </div>
                 </div>
+
+                <div class="metric-card" title="Aave V3 Ethereum USDC supply APY (compounded per-second). Read on-chain via Pool.getReserveData(USDC).currentLiquidityRate.">
+                    <div class="metric-content">
+                        <h3 class="metric-value">{% if aave_usdc_apy is not none %}{{ "%.2f"|format(aave_usdc_apy * 100) }}%{% else %}—{% endif %}</h3>
+                        <p class="metric-label">Aave USDC Supply APY</p>
+                    </div>
+                </div>
                 
                 <div class="metric-card">
                     <div class="metric-content">
