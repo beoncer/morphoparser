@@ -547,6 +547,7 @@ def evaluations_refresh():
     import ipor
     import kamino
     import merkl
+    import monad
     import morpho_portfolio
     import zerion
 
@@ -562,6 +563,7 @@ def evaluations_refresh():
     ipor._CACHE.clear()
     auto_vault._CACHE.clear()
     aave._CACHE.clear()
+    monad._CACHE.clear()
     return redirect(url_for("evaluations"))
 
 

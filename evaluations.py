@@ -20,6 +20,7 @@ from avalanche import fetch_avalanche_evaluations_rows
 from bitcoin import fetch_bitcoin_balance
 from dinero import fetch_pending_redemption as fetch_dinero_pending_redemption
 from ipor import fetch_ipor_positions
+from monad import fetch_monad_evaluations_rows
 from flare import fetch_flare_evaluations_rows
 from kamino import fetch_kvault_positions, fetch_portfolio_rewards
 from morpho_portfolio import fetch_user_vault_v2_positions
@@ -593,6 +594,7 @@ def get_evaluations_page_context() -> Dict[str, Any]:
     avalanche_rows_by_holder: Dict[str, List[Dict[str, Any]]] = {}
     bitcoin_rows_by_holder: Dict[str, Optional[Dict[str, Any]]] = {}
     ipor_rows_by_holder: Dict[str, List[Dict[str, Any]]] = {}
+    monad_rows_by_holder: Dict[str, List[Dict[str, Any]]] = {}
     auto_vault_rows_by_holder: Dict[str, List[Dict[str, Any]]] = {}
 
     # Pre-fetch every per-wallet source in parallel. Without this, the per-holder loop
@@ -638,6 +640,9 @@ def get_evaluations_page_context() -> Dict[str, Any]:
         if ("ipor", h) not in seen:
             seen.add(("ipor", h))
             tasks.append(("ipor", h, lambda h=h: fetch_ipor_positions(h)))
+        if ("monad", h) not in seen:
+            seen.add(("monad", h))
+            tasks.append(("monad", h, lambda h=h: fetch_monad_evaluations_rows(h)))
     for pw in _solana_pws:
         h = pw["holder"]
         if ("kamino", h) not in seen:
@@ -687,6 +692,11 @@ def get_evaluations_page_context() -> Dict[str, Any]:
                     ipor_rows_by_holder[h] = rows_
                     if err_:
                         fetch_errors.append(f"IPOR · {h[:6]}…{h[-4:]}: {err_}")
+                elif kind == "monad":
+                    rows_, err_ = result
+                    monad_rows_by_holder[h] = rows_
+                    if err_:
+                        fetch_errors.append(f"Monad · {h[:6]}…{h[-4:]}: {err_}")
                 elif kind == "kamino":
                     rows_, err_ = result
                     kamino_rows_by_holder[h] = rows_
@@ -762,6 +772,14 @@ def get_evaluations_page_context() -> Dict[str, Any]:
                 ipor_rows_by_holder[holder] = ip_rows
                 if ip_err:
                     fetch_errors.append(f"IPOR · {holder[:6]}…{holder[-4:]}: {ip_err}")
+            if holder not in monad_rows_by_holder:
+                try:
+                    mn_rows, mn_err = fetch_monad_evaluations_rows(holder)
+                except Exception as e:
+                    mn_rows, mn_err = [], str(e)
+                monad_rows_by_holder[holder] = mn_rows
+                if mn_err:
+                    fetch_errors.append(f"Monad · {holder[:6]}…{holder[-4:]}: {mn_err}")
             bitcoin_rows_by_holder.setdefault(holder, None)
         elif chain == "bitcoin":
             # Native Bitcoin wallet: balance comes from Blockstream / static overrides via
@@ -777,6 +795,7 @@ def get_evaluations_page_context() -> Dict[str, Any]:
             morpho_v2_by_holder.setdefault(holder, [])
             avalanche_rows_by_holder.setdefault(holder, [])
             ipor_rows_by_holder.setdefault(holder, [])
+            monad_rows_by_holder.setdefault(holder, [])
             if holder not in bitcoin_rows_by_holder:
                 try:
                     btc, b_err = fetch_bitcoin_balance(holder)
@@ -811,6 +830,7 @@ def get_evaluations_page_context() -> Dict[str, Any]:
             morpho_v2_by_holder.setdefault(holder, [])
             avalanche_rows_by_holder.setdefault(holder, [])
             ipor_rows_by_holder.setdefault(holder, [])
+            monad_rows_by_holder.setdefault(holder, [])
             bitcoin_rows_by_holder.setdefault(holder, None)
             if holder not in kamino_rows_by_holder:
                 try:
@@ -860,6 +880,14 @@ def get_evaluations_page_context() -> Dict[str, Any]:
                 ipor_rows_by_holder[holder] = ip_rows
                 if ip_err:
                     fetch_errors.append(f"IPOR · {holder[:6]}…{holder[-4:]}: {ip_err}")
+            if holder not in monad_rows_by_holder:
+                try:
+                    mn_rows, mn_err = fetch_monad_evaluations_rows(holder)
+                except Exception as e:
+                    mn_rows, mn_err = [], str(e)
+                monad_rows_by_holder[holder] = mn_rows
+                if mn_err:
+                    fetch_errors.append(f"Monad · {holder[:6]}…{holder[-4:]}: {mn_err}")
             bitcoin_rows_by_holder.setdefault(holder, None)
 
     # Auto-discover ERC-4626 vault tokens in wallet holdings that aren't already classified.
@@ -1064,6 +1092,23 @@ def get_evaluations_page_context() -> Dict[str, Any]:
             if br and (br.get("_group") or "").lower() == code:
                 bitcoin_rows.append(dict(br))
 
+        # Monad on-chain reads — plain ERC-20 balances (e.g. cbBTC) that Zerion doesn't
+        # index on Monad. Dedup against curated Vault rows by (vault, holder).
+        monad_rows: List[Dict[str, Any]] = []
+        seen_monad_keys: set = set()
+        for h in holders_any:
+            hl = h.lower()
+            for mn in monad_rows_by_holder.get(h, []):
+                if (mn.get("_group") or "").lower() != code:
+                    continue
+                if ((mn.get("vault") or "").lower(), hl) in dedup:
+                    continue
+                key = ((mn.get("vault") or "").lower(), hl)
+                if key in seen_monad_keys:
+                    continue
+                seen_monad_keys.add(key)
+                monad_rows.append(dict(mn))
+
         # IPOR Plasma Vaults (auto-discovered via IPOR's S3 registry).
         avax_share_keys = {
             ((ar.get("share_token") or "").lower(), h.lower())
@@ -1104,7 +1149,7 @@ def get_evaluations_page_context() -> Dict[str, Any]:
                 seen_auto.add(tk)
                 auto_rows.append(dict(ar))
 
-        rows = vault_rows + wallet_rows + morpho_rows + merkl_rows + kamino_rows + flare_rows + dinero_rows + morpho_v2_rows + avalanche_rows + bitcoin_rows + ipor_rows + auto_rows
+        rows = vault_rows + wallet_rows + morpho_rows + merkl_rows + kamino_rows + flare_rows + dinero_rows + morpho_v2_rows + avalanche_rows + bitcoin_rows + monad_rows + ipor_rows + auto_rows
         rows = _to_anchor_units(
             rows,
             meta["anchor_address"],
