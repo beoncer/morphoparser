@@ -49,10 +49,12 @@ PORTFOLIO_WALLETS: List[Dict[str, Any]] = [
     {"holder": "7aTY6W9KH31D8b8ysEupzuQsw48NWG6NuFVFVuV5BFsh", "group": "usdc", "chain": "solana"},
     {"holder": "Yzv1NVLwB872iAaQ41praQWypy7FZAZKqZnh12aGC7w", "group": "btc", "chain": "solana"},
     {"holder": "bc1qnj3cpj53r8pm7tx492rekd2thawrn07gjus5wz", "group": "btc", "chain": "bitcoin"},
+    {"holder": "bc1q4fp72cjl7trumga4jq4funjrefagg94pjrr20g", "group": "btc", "chain": "bitcoin"},
     {"holder": "0x46B48240f61C831B85fCf4c198C98028Ab8EE68d", "group": "btc"},
     {"holder": "0x46B48240f61C831B85fCf4c198C98028Ab8EE68d", "group": "btc", "chain": "avalanche"},
     {"holder": "0x804145cEC2eA05e53874a382bdB6EaD1451c1D40", "group": "btc"},
     {"holder": "0x804145cEC2eA05e53874a382bdB6EaD1451c1D40", "group": "btc", "chain": "avalanche"},
+    {"holder": "0x804145cEC2eA05e53874a382bdB6EaD1451c1D40", "group": "btc", "chain": "base"},
     {"holder": "0x30C6a0D4c26e883A873852fdE2475A90EE7Dbfcf", "group": "btc"},
 ]
 
@@ -75,6 +77,14 @@ LEVERAGED_BTC_STRATEGY_WALLETS: Dict[str, Dict[str, Any]] = {
     "0x804145cec2ea05e53874a382bdb6ead1451c1d40": {},
     "0x30c6a0d4c26e883a873852fde2475a90ee7dbfcf": {},
 }
+
+# Wallets whose directly-held ETH LSTs (rETH / sfrxETH / frxETH / ETHx) should be
+# aggregated into a single row in the BTC portfolio, valued in BTC via the ETH/BTC
+# price ratio. Separate from LEVERAGED_BTC_STRATEGY_WALLETS because these are plain
+# wallet balances, not part of the stETH+WETH_debt looping strategy.
+ETH_LSTS_TO_BTC_WALLETS: List[str] = [
+    "0x30c6a0d4c26e883a873852fde2475a90ee7dbfcf",
+]
 
 # Aave V3 Ethereum aWBTC receipt token — routes to BTC group via BTC_GROUP_TOKENS
 # allowlist. We identify the aWBTC row for a strategy wallet by matching this address.
@@ -1179,6 +1189,10 @@ def get_evaluations_page_context() -> Dict[str, Any]:
     # groups exist because it mutates rows across BTC and ETH portfolios.
     _apply_leveraged_btc_strategies(groups, price_map, fetch_errors)
 
+    # Aggregate directly-held ETH LSTs (rETH + sfrxETH + ETHx) into a single BTC-portfolio
+    # row for the strategy wallet — plain wallet holdings, not part of the stETH loop.
+    _apply_eth_lst_to_btc(groups, price_map, fetch_errors)
+
     # Fold claimable-reward rows (Merkl, Kamino farm rewards) into their parent
     # positions so auditors don't see the reward as a separate row from the position
     # that earned it. Idempotent and safe if either side is missing.
@@ -1194,6 +1208,8 @@ def get_evaluations_page_context() -> Dict[str, Any]:
     # aggregated values and APYs converge within a day/week/month).
     for group in groups:
         _compute_group_level_apys(group)
+        # Concentration breakdowns (chain + protocol) for the Portfolio Overview page.
+        group["concentration"] = _compute_group_concentrations(group)
 
     snap_meta = _read_snapshot_meta()
     return {
@@ -1664,11 +1680,343 @@ def _apply_leveraged_btc_strategies(
     eth_group["total_assets"] = _group_total(eth_group.get("rows") or [])
 
 
+def _apply_eth_lst_to_btc(
+    groups: List[Dict[str, Any]],
+    price_map: Dict[str, float],
+    fetch_errors: List[str],
+) -> None:
+    """For each wallet in `ETH_LSTS_TO_BTC_WALLETS`, read its rETH/sfrxETH/frxETH/ETHx
+    balances via direct on-chain calls, sum to ETH-equivalent, convert to BTC via the
+    ETH/BTC price ratio, and append a SINGLE aggregated row to the BTC portfolio.
+
+    Kept separate from the stETH+WETH_debt absorption (which produces no new row —
+    it mutates the aWBTC row) because these are plain wallet balances that shouldn't
+    be netted against debt or fused into another position. Called after leveraged-BTC
+    absorption so the new row appears alongside the (already-adjusted) aWBTC row."""
+    btc_group = next((g for g in groups if (g.get("code") or "").upper() == "BTC"), None)
+    if not btc_group:
+        return
+
+    weth_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+    wbtc_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+    weth_usd = price_map.get(weth_addr)
+    wbtc_usd = price_map.get(wbtc_addr)
+    if not weth_usd or not wbtc_usd or wbtc_usd <= 0:
+        return
+
+    try:
+        from eth_lst_positions import fetch_eth_lst_holdings
+    except Exception as exc:
+        fetch_errors.append(f"ETH LST aggregation import: {exc}")
+        return
+
+    for wallet in ETH_LSTS_TO_BTC_WALLETS:
+        try:
+            holdings, err = fetch_eth_lst_holdings(wallet)
+        except Exception as exc:
+            fetch_errors.append(f"ETH LST · {wallet[:6]}…{wallet[-4:]}: {exc}")
+            continue
+        if err:
+            fetch_errors.append(f"ETH LST · {wallet[:6]}…{wallet[-4:]}: {err}")
+            continue
+        if not holdings:
+            continue
+
+        total_eth = sum(h["eth_equivalent"] for h in holdings)
+        if total_eth <= 0:
+            continue
+        eth_btc = weth_usd / wbtc_usd
+        total_btc = total_eth * eth_btc
+
+        breakdown_parts = [
+            f"{h['symbol']}: {h['balance']:,.6f} × {h['eth_per_token']:.6f} = {h['eth_equivalent']:,.6f} ETH"
+            for h in holdings
+        ]
+        row = {
+            "source": "Wallet",
+            "holder": wallet.lower(),
+            "chain": "ethereum",
+            "strategy_name": "ETH LSTs (rETH + sfrxETH + ETHx) — wallet",
+            "assets_human": total_btc,
+            "assets_human_unit": "BTC",
+            "share_token": f"eth-lst-agg:{wallet.lower()}",
+            "vault": "",
+            "onchain_read": True,
+            "rewards_breakdown": (
+                " · ".join(breakdown_parts)
+                + f" · Total: {total_eth:,.6f} ETH × {eth_btc:.6f} ETH/BTC = {total_btc:,.6f} BTC"
+            ),
+        }
+        btc_group.setdefault("rows", []).append(row)
+
+    btc_group["total_assets"] = _group_total(btc_group.get("rows") or [])
+
+
+# Protocol classification: from a row's (source, strategy_name), decide which single
+# protocol/strategy bucket it should attribute to for concentration breakdowns. Falls
+# back to `source` when nothing specific matches. Order matters — first match wins.
+def _row_protocol(r: Dict[str, Any]) -> str:
+    src = (r.get("source") or "").strip()
+    strat = (r.get("strategy_name") or "").lower()
+
+    # ─── Strategy-name overrides (highest priority) ──────────────────────────────
+    if "aave" in strat:
+        return "Aave"
+    if "hyperithm" in strat:
+        return "Morpho V2"
+    if "sentora" in strat or "sentbtc" in strat:
+        return "Upshift (Sentora)"
+    if "gauntlet" in strat or "gtbtc" in strat:
+        return "Gauntlet"
+    if "avant" in strat or "savbtc" in strat or "avbtc" in strat:
+        return "Avant"
+    if "flare)" in strat or "rflr" in strat or "wflr" in strat:
+        return "Flare (FLR/rFLR)"
+    if "kinetic" in strat:
+        return "Kinetic (Flare)"
+    if "pirex" in strat or "dinero" in src.lower():
+        return "Dinero (Pirex)"
+
+    # Directly-held ETH LSTs (aggregated wallet row): rETH / sfrxETH / frxETH / ETHx.
+    # Match on strategy_name, not source, so the classification is stable regardless of
+    # whether the row came from a wallet read or a downstream aggregator.
+    if "eth lsts" in strat or " reth " in f" {strat} " or "sfrxeth" in strat or "ethx" in strat:
+        return "ETH LSTs (Lido / cbETH / rETH)"
+
+    # Plain wallet holdings of base assets — count as liquidity, not exposure.
+    if "bitcoin (native)" in strat:
+        return "Liquidity"
+    # Direct cbBTC / WBTC / WETH etc. wallet balances have the token's plain name and
+    # come via source=Wallet without any strategy indicator.
+    if src.lower() == "wallet" and _looks_like_liquid_wallet_row(strat):
+        return "Liquidity"
+
+    # ─── IPOR / curated Vault rows: decompose by underlying strategy/asset ──────
+    key = src.lower()
+    if key in ("ipor fusion", "vault", "vault (auto)"):
+        return _ipor_protocol_from_name(strat, key)
+
+    # ─── Source-level fallbacks ─────────────────────────────────────────────────
+    if key == "morpho v2":
+        return "Morpho V2"
+    if key == "morpho":
+        return "Morpho"
+    if key == "kamino":
+        return "Kamino"
+    if key == "merkl":
+        return "Merkl"
+    if key == "flare":
+        return "Flare"
+    if key == "kinetic":
+        return "Kinetic (Flare)"
+    if key == "avant":
+        return "Avant"
+    if key == "dinero":
+        return "Dinero (Pirex)"
+    if key == "wallet":
+        return "Liquidity"
+    return src or "Unknown"
+
+
+# Heuristic: does this wallet-source strategy_name look like a plain-token holding
+# (USDC / Tether / cbBTC / WETH / Coinbase Wrapped BTC etc.) rather than a protocol
+# position? Used to route base-asset balances to the "Liquidity" bucket.
+_LIQUID_TOKEN_HINTS = (
+    "usdc", "usdt", "tether", "dai", "pyusd", "usde", "rlusd", "usds", "frax",
+    "weth", "wrapped ether", "ethereum",
+    "wbtc", "wrapped btc", "wrapped bitcoin", "cbbtc", "coinbase wrapped btc",
+    "coinbase wrapped bitcoin", "tbtc", "btc.b", "bitcoin",
+)
+
+
+def _looks_like_liquid_wallet_row(strat: str) -> bool:
+    s = (strat or "").lower().strip()
+    if not s:
+        return False
+    # Any strategy_name that literally IS or CONTAINS a base token name (no vault /
+    # loop / lending / debt qualifier) is a plain wallet balance.
+    if any(word in s for word in ("vault", "loop", "lending", "debt", "supply", "farm",
+                                   "reward", "borrow", "position", "strategy")):
+        return False
+    return any(hint in s for hint in _LIQUID_TOKEN_HINTS)
+
+
+def _ipor_protocol_from_name(strat: str, source_key: str) -> str:
+    """Decompose an IPOR Fusion / Tesseract-curated vault row into a finer bucket based
+    on the underlying strategy hint in its name (Ethena / stETH looping / Euler / etc.).
+
+    IPOR vaults are typically multi-market wrappers over Aave/Compound/Euler/Morpho —
+    the vault NAME usually names the dominant underlying asset or strategy, which is a
+    better risk-attribution signal than lumping every IPOR position into one bucket."""
+    s = (strat or "").lower()
+    # Ethena family — sUSDe / USDe / any "ethena" mention
+    if "ethena" in s or "susde" in s or "usde" in s:
+        return "Ethena"
+    # Superstate wsrUSD family
+    if "wsr" in s:
+        return "Superstate (wsrUSD)"
+    # Maple / Syrup
+    if "syrup" in s or "maple" in s:
+        return "Maple (Syrup)"
+    # Reservoir
+    if "reservoir" in s:
+        return "Reservoir"
+    # Elixir / eRLUSD
+    if "erlusd" in s or "elixir" in s:
+        return "Elixir (eRLUSD)"
+    # PayPal PYUSD
+    if "pyusd" in s:
+        return "PayPal (PYUSD)"
+    # ETH LSTs — Lido, Coinbase, Rocket, ether.fi, etc.
+    if any(t in s for t in ("steth", "wsteth", "cbeth", " reth", "reth ", "weeth", "rseth")):
+        return "ETH LSTs (Lido / cbETH / rETH)"
+    # Explicit protocol names in the vault name
+    if "euler" in s or "evk" in s:
+        return "Euler"
+    if "compound" in s:
+        return "Compound"
+    if "morpho" in s:
+        return "Morpho (via IPOR)"
+    if "curve" in s:
+        return "Curve"
+    # IPOR-specific asset strategies
+    if "yield bond" in s:
+        return "IPOR Yield Bond"
+    # Default when we can't extract a specific signal — most likely a broad USDC/WBTC/WETH
+    # lending optimizer allocating across Aave/Compound/Euler/Morpho concurrently.
+    if source_key == "vault":
+        return "IPOR Fusion (multi-market)"
+    return "IPOR Fusion (multi-market)"
+
+
+def _pretty_chain_display(c: Optional[str]) -> str:
+    if not c:
+        return "Ethereum"
+    return c.replace("_", " ").title()
+
+
+def _protocol_splits_for_row(r: Dict[str, Any]) -> Dict[str, float]:
+    """Return `{protocol_label: fraction}` for this row, summing to 1.0. For IPOR/Vault
+    rows we consult the on-chain composition of the underlying PlasmaVault and split
+    the row across the underlying markets (Aave/Compound/Euler/Morpho/…). For all
+    other rows it's a single-bucket `{_row_protocol(r): 1.0}`."""
+    src = (r.get("source") or "").strip().lower()
+    fallback_label = _row_protocol(r)
+    # Only decompose IPOR-flavored rows. Aave/Morpho/Kamino/etc. are already single-protocol.
+    if src not in ("ipor fusion", "vault", "vault (auto)"):
+        return {fallback_label: 1.0}
+
+    # Skip rows whose classifier already found a specific strategy (Ethena/Superstate/
+    # ETH LSTs/etc.) — those names ARE the risk exposure; further decomposition would
+    # give a false sense of protocol diversification for a single-asset strategy.
+    specific_strategy_labels = {
+        "Ethena", "Superstate (wsrUSD)", "Maple (Syrup)", "Reservoir", "Elixir (eRLUSD)",
+        "PayPal (PYUSD)", "ETH LSTs (Lido / cbETH / rETH)", "Euler", "Compound",
+        "Morpho (via IPOR)", "Curve", "IPOR Yield Bond",
+    }
+    if fallback_label in specific_strategy_labels:
+        return {fallback_label: 1.0}
+
+    # Multi-market vault — look up composition via the IPOR registry when available,
+    # otherwise probe the vault directly (curated Tesseract PlasmaVault clones aren't in
+    # IPOR's registry but still expose totalAssetsInMarket).
+    vault_addr = (r.get("share_token") or r.get("vault") or "").lower()
+    if not vault_addr:
+        return {fallback_label: 1.0}
+    try:
+        from ipor import fetch_registry
+        from ipor_composition import fetch_vault_composition
+    except Exception:
+        return {fallback_label: 1.0}
+
+    market_ids: List[int] = []
+    chain_id: Optional[int] = None
+    try:
+        registry, _ = fetch_registry()
+        vault_entry = next((v for v in registry if (v.get("address") or "").lower() == vault_addr), None)
+    except Exception:
+        vault_entry = None
+    if vault_entry:
+        try:
+            market_ids = [int(m) for m in (vault_entry.get("marketIds") or [])]
+        except (TypeError, ValueError):
+            market_ids = []
+        chain_id = vault_entry.get("chainId")
+
+    # Fallback for rows not in the registry: derive chain_id from the row's `chain`.
+    if chain_id is None:
+        chain_id = _CHAIN_NAME_TO_ID.get((r.get("chain") or "ethereum").lower())
+    if chain_id is None:
+        return {fallback_label: 1.0}
+
+    try:
+        composition = fetch_vault_composition(vault_addr, int(chain_id), market_ids)
+    except Exception:
+        composition = {}
+    if not composition:
+        return {fallback_label: 1.0}
+    return composition
+
+
+# Chain name → chainId for the IPOR composition reader. Only chains we actually query
+# for IPOR PlasmaVault positions need entries; unknown chains skip decomposition.
+_CHAIN_NAME_TO_ID: Dict[str, int] = {
+    "ethereum": 1, "mainnet": 1,
+    "arbitrum": 42161,
+    "base": 8453,
+    "unichain": 130,
+    "plasma": 9745,
+}
+
+
+def _compute_group_concentrations(group: Dict[str, Any]) -> Dict[str, Any]:
+    """Aggregate a group's rows into chain-level and protocol-level concentration
+    breakdowns. Returns a dict with `chains` and `protocols` — each is a list of
+    `{label, amount, pct}` sorted by amount desc.
+
+    Protocol attribution: single-protocol rows contribute their full amount to their
+    protocol bucket. IPOR multi-market vault rows are SPLIT across the underlying
+    protocols they deploy to (Aave/Compound/Euler/Morpho/…) using each vault's live
+    on-chain allocation via `totalAssetsInMarket`."""
+    rows = group.get("rows") or []
+    total = 0.0
+    by_chain: Dict[str, float] = {}
+    by_protocol: Dict[str, float] = {}
+    for r in rows:
+        if r.get("error"):
+            continue
+        try:
+            amt = float(r.get("assets_human") or 0)
+        except (TypeError, ValueError):
+            continue
+        if amt <= 0:
+            continue
+        total += amt
+        chain_label = _pretty_chain_display(r.get("chain"))
+        by_chain[chain_label] = by_chain.get(chain_label, 0.0) + amt
+        # Split into underlying protocols (either {label: 1.0} or the IPOR composition).
+        splits = _protocol_splits_for_row(r)
+        for label, frac in splits.items():
+            by_protocol[label] = by_protocol.get(label, 0.0) + amt * frac
+
+    def _mk_list(d: Dict[str, float]) -> List[Dict[str, Any]]:
+        items = [
+            {"label": k, "amount": v, "pct": (100.0 * v / total) if total > 0 else 0.0}
+            for k, v in d.items()
+        ]
+        items.sort(key=lambda x: -x["amount"])
+        return items
+
+    return {"chains": _mk_list(by_chain), "protocols": _mk_list(by_protocol), "total": total}
+
+
 def _compute_group_level_apys(group: Dict[str, Any], ref_dt: Optional[datetime] = None) -> None:
-    """Attach `apy_1d`/`apy_7d`/`apy_30d` + `prior_total_1d`/`7d`/`30d` to a group dict.
+    """Attach `apy_1d`/`apy_7d`/`apy_30d`/`apy_mtd` + matching `prior_total_*` fields
+    (plus `mtd_days` for the fractional-year denominator) to a group dict.
 
     Method: compare the group's CURRENT `total_assets` against the persisted snapshot's
-    `total_assets` from ~N days ago. Formula:
+    `total_assets` from ~N days ago (or, for MTD, against the latest snapshot at or
+    before midnight on the 1st of the current month). Formula:
 
         group_apy_Nd = (total_now / total_prior − 1) × (365 / N)
 
@@ -1736,6 +2084,26 @@ def _compute_group_level_apys(group: Dict[str, Any], ref_dt: Optional[datetime] 
         if abs(apy) > _APY_FLOW_THRESHOLD:
             continue  # deposit or withdrawal to the group — skip
         group[apy_field] = apy
+
+    # Month-to-date: compare current total against the latest snapshot AT OR BEFORE
+    # midnight on the 1st of the current month. Annualized by days elapsed since then.
+    mtd_ref_dt = ref.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    days_elapsed = (ref - mtd_ref_dt).total_seconds() / 86400.0
+    if days_elapsed >= 1.0:  # skip on day 1 of the month (nothing to annualize yet)
+        mtd_prior: Optional[float] = None
+        for d, t in reversed(totals_by_date):
+            if d <= mtd_ref_dt:
+                mtd_prior = t
+                break
+        if mtd_prior and mtd_prior > 0:
+            group["prior_total_mtd"] = mtd_prior
+            group["mtd_days"] = days_elapsed
+            try:
+                mtd_apy = (float(curr_total) / float(mtd_prior) - 1.0) * (365.0 / days_elapsed)
+                if abs(mtd_apy) <= _APY_FLOW_THRESHOLD:
+                    group["apy_mtd"] = mtd_apy
+            except ZeroDivisionError:
+                pass
 
 
 def _snapshot_row_key(r: Dict[str, Any]) -> Tuple[str, str, str]:

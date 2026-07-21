@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tesseract — Portfolio Overview</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="tess-app bg-glossy page-vaults">
+    <header class="header">
+        <div class="container-wide">
+            <a href="/" class="logo">
+                <img class="logo-img" src="https://app.tesseract.fi/tesseract-gradient-logo.png" width="120" height="36" alt="Tesseract">
+            </a>
+            <nav class="nav">
+                <a class="nav-item" href="/">Markets</a>
+                <a class="nav-item" href="/lo">Lending Optimizers</a>
+                <a class="nav-item" href="{{ url_for('vaults') }}">Vaults</a>
+                <a class="nav-item" href="{{ url_for('evaluations') }}">Evaluations</a>
+                <a class="nav-item active" href="{{ url_for('portfolio_overview') }}">Overview</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="main">
+        <div class="container-wide">
+            <section class="hero">
+                <h2 class="hero-title">Portfolio overview</h2>
+                <p class="hero-subtitle">Chain and protocol concentration — where each portfolio's exposure sits. Same data source as the Evaluations page; concentrations are computed on the final anchor-unit amounts after all aggregation (leveraged-strategy absorption, reward attribution).</p>
+            </section>
+
+            {% if fetch_error %}
+            <section class="markets-section">
+                <p class="alert-error">{{ fetch_error }}</p>
+            </section>
+            {% endif %}
+
+            <div class="vaults-grid">
+                {% for group in groups %}
+                <section class="markets-section vaults-category">
+                    <div class="section-header">
+                        <div class="section-header-content">
+                            <div>
+                                <h3 class="section-title">{{ group.title }}</h3>
+                                <p class="section-subtitle">{{ group.subtitle }}</p>
+                            </div>
+                            <div class="section-header-meta">
+                                {% if group.total_assets is not none %}
+                                <span class="section-header-meta-label">Total</span>
+                                <span class="section-header-meta-value">{{ "{:,.4f}".format(group.total_assets) }} {{ group.unit }}</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="conc-columns">
+                        <div class="conc-col">
+                            <h4 class="conc-heading">Chain concentration <span class="info-mark" title="Sum of assets_human by chain, divided by group total. Answers: 'how much of this portfolio sits on each chain?'">ⓘ</span></h4>
+                            {% if group.concentration and group.concentration.chains %}
+                            <table class="conc-table">
+                                {% for row in group.concentration.chains %}
+                                <tr>
+                                    <td class="conc-label">{{ row.label }}</td>
+                                    <td class="conc-bar-cell">
+                                        <div class="conc-bar-track">
+                                            <div class="conc-bar-fill" style="width: {{ "%.2f"|format(row.pct) }}%;"></div>
+                                        </div>
+                                    </td>
+                                    <td class="conc-amount cell-right">{{ "{:,.4f}".format(row.amount) }} {{ group.unit }}</td>
+                                    <td class="conc-pct cell-right">{{ "%.2f"|format(row.pct) }}%</td>
+                                </tr>
+                                {% endfor %}
+                            </table>
+                            {% else %}
+                            <p class="vaults-empty">No positions.</p>
+                            {% endif %}
+                        </div>
+
+                        <div class="conc-col">
+                            <h4 class="conc-heading">Protocol concentration <span class="info-mark" title="Sum of assets_human by protocol tag (derived from source + strategy_name), divided by group total. Answers: 'how much of this portfolio is exposed to each protocol?'">ⓘ</span></h4>
+                            {% if group.concentration and group.concentration.protocols %}
+                            <table class="conc-table">
+                                {% for row in group.concentration.protocols %}
+                                <tr>
+                                    <td class="conc-label">{{ row.label }}</td>
+                                    <td class="conc-bar-cell">
+                                        <div class="conc-bar-track">
+                                            <div class="conc-bar-fill conc-bar-fill-alt" style="width: {{ "%.2f"|format(row.pct) }}%;"></div>
+                                        </div>
+                                    </td>
+                                    <td class="conc-amount cell-right">{{ "{:,.4f}".format(row.amount) }} {{ group.unit }}</td>
+                                    <td class="conc-pct cell-right">{{ "%.2f"|format(row.pct) }}%</td>
+                                </tr>
+                                {% endfor %}
+                            </table>
+                            {% else %}
+                            <p class="vaults-empty">No positions.</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                </section>
+                {% endfor %}
+            </div>
+        </div>
+    </main>
+
+    <footer class="footer">
+        <div class="container-wide">
+            <p>Portfolio overview · same data source as the <a class="link-morpho" href="{{ url_for('evaluations') }}">Evaluations page</a> · updated {{ updated_iso or 'live' }}</p>
+        </div>
+    </footer>
+</body>
+</html>

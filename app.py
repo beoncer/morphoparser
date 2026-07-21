@@ -574,6 +574,13 @@ def evaluations():
     return render_template("evaluations.html", **ctx)
 
 
+@app.route("/portfolio-overview")
+def portfolio_overview():
+    """Chain and protocol risk-concentration breakdown, per portfolio group."""
+    ctx = get_evaluations_page_context()
+    return render_template("portfolio_overview.html", **ctx)
+
+
 @app.route("/evaluations/export.xlsx")
 def evaluations_export():
     """Download all positions as a structured Excel workbook.

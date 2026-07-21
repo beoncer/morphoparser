@@ -579,6 +579,79 @@ body.page-portfolio .container-wide {
     align-items: center;
 }
 
+/* Portfolio overview page — chain + protocol concentration */
+.conc-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2rem;
+    margin-top: 1rem;
+}
+
+@media (max-width: 900px) {
+    .conc-columns { grid-template-columns: 1fr; }
+}
+
+.conc-heading {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--foreground);
+    margin: 0 0 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.conc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+}
+
+.conc-table td {
+    padding: 0.5rem 0.4rem;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.05);
+    vertical-align: middle;
+}
+
+.conc-label {
+    font-weight: 500;
+    white-space: nowrap;
+    width: 30%;
+    color: var(--foreground);
+}
+
+.conc-bar-cell {
+    width: 45%;
+}
+
+.conc-bar-track {
+    width: 100%;
+    height: 8px;
+    background: rgba(15, 23, 42, 0.06);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.conc-bar-fill {
+    height: 100%;
+    background: var(--tesseract-blue);
+    border-radius: 999px;
+}
+
+.conc-bar-fill-alt {
+    background: #7c3aed;
+}
+
+.conc-amount, .conc-pct {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.conc-pct {
+    font-weight: 600;
+    width: 4.5rem;
+}
+
 .apy-badge-caption {
     font-size: 0.75rem;
     color: #6b7280;

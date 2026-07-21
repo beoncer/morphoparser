@@ -19,6 +19,7 @@
                 <a class="nav-item" href="/lo">Lending Optimizers</a>
                 <a class="nav-item" href="{{ url_for('vaults') }}">Vaults</a>
                 <a class="nav-item active" href="{{ url_for('evaluations') }}">Evaluations</a>
+                <a class="nav-item" href="{{ url_for('portfolio_overview') }}">Overview</a>
             </nav>
         </div>
     </header>
@@ -82,10 +83,10 @@
                                 <span class="section-header-meta-label">Positions</span>
                                 <span class="section-header-meta-value">{{ group.rows|length }}</span>
                                 {% endif %}
-                                <div class="section-header-apys" title="Annualized average yield: (portfolio_total_now / portfolio_total_N_days_ago − 1) × 365/N, read from persisted daily snapshots. Robust to internal reshuffles (row merges, dedup fixes) because those don't move the portfolio total. Skipped when |APY| > 300% (deposit/withdrawal to the group).">
+                                <div class="section-header-apys" title="Annualized average yield: (portfolio_total_now / portfolio_total_N_days_ago − 1) × 365/N, read from persisted daily snapshots. Robust to internal reshuffles (row merges, dedup fixes) because those don't move the portfolio total. Skipped when |APY| > 300% (deposit/withdrawal to the group). MTD compares against the snapshot at midnight on the 1st of the current month, annualized by days elapsed.">
                                     <span class="apy-badge-caption">Annualized avg APY <span class="info-mark">ⓘ</span></span>
-                                    {% for label, key in [('1D', 'apy_1d'), ('7D', 'apy_7d'), ('30D', 'apy_30d')] %}
-                                    <span class="apy-badge {% if group[key] is defined and group[key] is not none %}{% if group[key] >= 0 %}apy-pos{% else %}apy-neg{% endif %}{% endif %}">
+                                    {% for label, key in [('1D', 'apy_1d'), ('7D', 'apy_7d'), ('30D', 'apy_30d'), ('MTD', 'apy_mtd')] %}
+                                    <span class="apy-badge {% if group[key] is defined and group[key] is not none %}{% if group[key] >= 0 %}apy-pos{% else %}apy-neg{% endif %}{% endif %}"{% if label == 'MTD' and group.mtd_days is defined and group.mtd_days is not none %} title="Month-to-date, {{ "%.1f"|format(group.mtd_days) }} days elapsed since the 1st"{% endif %}>
                                         <span class="apy-badge-label">{{ label }}</span>
                                         <span class="apy-badge-value">{% if group[key] is defined and group[key] is not none %}{{ "%+.2f%%"|format(group[key] * 100) }}{% else %}—{% endif %}</span>
                                     </span>
