@@ -109,6 +109,35 @@ ASSET_DECIMALS: Dict[str, int] = {
     "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f": 8,
 }
 
+# Underlying asset → canonical symbol. Auto-discovered rows have `assets_human` in
+# UNDERLYING units (via convertToAssets), so `asset_symbol` must name the underlying
+# too — otherwise the row's "Native" tooltip mixes an underlying amount with a share
+# symbol (e.g. "5.682792 tesscbBTCcbETH" when the number is actually cbBTC).
+ASSET_SYMBOL: Dict[str, str] = {
+    # USD stables
+    "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": "USDC",
+    "0xdac17f958d2ee523a2206206994597c13d831ec7": "USDT",
+    "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "USDC",
+    "0xaf88d065e77c8cc2239327c5edb3a432268e5831": "USDC",
+    "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8": "USDC.e",
+    "0x6b175474e89094c44da98b954eedeac495271d0f": "DAI",
+    "0x4c9edd5852cd905f086c759e8383e09bff1e68b3": "USDe",
+    "0x83f20f44975d03b1b09e64809b757c47f942beea": "sDAI",
+    "0x8292bb45bf1ee4d140127049757c2e0ff06317ed": "sUSDe",
+    # ETH & LSTs
+    "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": "WETH",
+    "0x4200000000000000000000000000000000000006": "WETH",
+    "0x82af49447d8a07e3bd95bd0d56f35241523fbab1": "WETH",
+    "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0": "wstETH",
+    "0xae7ab96520de3a18e5e111b5eaab095312d7fe84": "stETH",
+    "0xae78736cd615f374d3085123a210448e74fc6393": "rETH",
+    # BTC variants
+    "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": "WBTC",
+    "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf": "cbBTC",
+    "0x18084fba666a33d37592fa2633fd49a74dd93a88": "tBTC",
+    "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f": "LBTC",
+}
+
 # Chain-name → (env var, public fallback RPC). Mirrors ipor.py.
 CHAIN_RPCS: Dict[str, Tuple[str, str]] = {
     "ethereum": ("ETH_RPC_URL",      "https://ethereum.publicnode.com"),
@@ -280,13 +309,18 @@ def discover_vault_rows(
             continue
         dec = ASSET_DECIMALS.get(asset_addr, 18)
         assets_human = assets_raw / (10 ** dec)
+        share_sym = row.get("symbol") or "?"
         rows.append({
             "source": "Vault (auto)",
             "vault": addr,
             "share_token": addr,
             "holder": wallet,
-            "strategy_name": row.get("vault_name") or row.get("strategy_name") or row.get("symbol") or "Auto-discovered vault",
-            "asset_symbol": row.get("symbol") or "?",
+            "strategy_name": row.get("vault_name") or row.get("strategy_name") or share_sym,
+            # `assets_human` is in UNDERLYING units (convertToAssets output), so
+            # `asset_symbol` must name the underlying — not the share token — otherwise
+            # the anchor-unit conversion tooltip mislabels the number.
+            "asset_symbol": ASSET_SYMBOL.get(asset_addr, share_sym),
+            "shares_symbol": share_sym,
             "asset_address": asset_addr,
             "assets_human": assets_human,
             "chain": chain,

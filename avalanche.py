@@ -23,6 +23,13 @@ from typing import Any, Dict, List, Optional, Tuple
 # 1:1 BTC-pegged. We never call this address on-chain; it's only a pricing key.
 WBTC_ETH_ADDRESS = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
 
+# WAVAX on Avalanche — pricing key for native AVAX dust rows. Native AVAX (via
+# eth_getBalance) shares its USD price with WAVAX 1:1.
+WAVAX_AVAX_ADDRESS = "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7"
+
+# Below this native-AVAX balance we skip emitting the dust row (gas fumes only).
+_AVAX_DUST_MIN = 0.001
+
 # Each entry is a Tesseract-monitored ERC-4626 position on Avalanche. Add new vaults here
 # as they come online — the reader is generic across IPOR Fusion / Avant / any 4626.
 # `pricing_ref_address` is the Ethereum-side token whose USD price is used to value this
@@ -72,6 +79,23 @@ def _rpc_call(to: str, data: str) -> Optional[str]:
     try:
         with urllib.request.urlopen(req, timeout=20) as f:
             return json.loads(f.read()).get("result")
+    except Exception:
+        return None
+
+
+def _rpc_get_balance(wallet: str) -> Optional[int]:
+    """Native AVAX balance via eth_getBalance. Returns None on RPC failure."""
+    body = json.dumps({
+        "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance",
+        "params": [wallet, "latest"],
+    }).encode()
+    req = urllib.request.Request(_rpc_url(), data=body, headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as f:
+            r = json.loads(f.read()).get("result")
+        if not r or not r.startswith("0x"):
+            return None
+        return int(r, 16)
     except Exception:
         return None
 
@@ -155,5 +179,33 @@ def fetch_avalanche_evaluations_rows(
             row["assets_human_fair"] = fair_amount
             row["offboarding_fee_pct"] = fee_bps / 100.0
         rows.append(row)
+
+    # Native AVAX dust — reward/leftover balance held directly by the wallet. AVAX/USD
+    # price is fetched inline via Zerion (WAVAX-on-Avalanche = 1:1 native AVAX). We set
+    # `value_usd` on the row so `_to_anchor_units` divides by WBTC's USD price to yield
+    # BTC-equivalent — no dependence on evaluations.py's per-row price-fetch loop, which
+    # doesn't reach rows sourced from this module.
+    avax_raw = _rpc_get_balance(addr)
+    if avax_raw is not None:
+        avax_human = avax_raw / 1e18
+        if avax_human >= _AVAX_DUST_MIN:
+            from zerion import fetch_token_price_usd
+            avax_usd = fetch_token_price_usd(WAVAX_AVAX_ADDRESS, chain="avalanche")
+            if avax_usd is None or avax_usd <= 0:
+                errs.append("Rewards/dust (native AVAX): no AVAX/USD price")
+            else:
+                rows.append({
+                    "source": "Wallet",
+                    "vault": "",
+                    "share_token": f"avax-native:{addr.lower()}",
+                    "holder": addr,
+                    "strategy_name": "Rewards/dust (native AVAX)",
+                    "asset_symbol": "AVAX",
+                    "asset_address": WAVAX_AVAX_ADDRESS,
+                    "assets_human": avax_human,
+                    "value_usd": avax_human * float(avax_usd),
+                    "chain": "avalanche",
+                    "_group": "btc",
+                })
 
     return rows, ("; ".join(errs) if errs else None)

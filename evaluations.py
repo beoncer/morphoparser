@@ -78,13 +78,15 @@ LEVERAGED_BTC_STRATEGY_WALLETS: Dict[str, Dict[str, Any]] = {
     "0x30c6a0d4c26e883a873852fde2475a90ee7dbfcf": {},
 }
 
-# Wallets whose directly-held ETH LSTs (rETH / sfrxETH / frxETH / ETHx) should be
-# aggregated into a single row in the BTC portfolio, valued in BTC via the ETH/BTC
-# price ratio. Separate from LEVERAGED_BTC_STRATEGY_WALLETS because these are plain
-# wallet balances, not part of the stETH+WETH_debt looping strategy.
-ETH_LSTS_TO_BTC_WALLETS: List[str] = [
-    "0x30c6a0d4c26e883a873852fde2475a90ee7dbfcf",
-]
+# Wallets whose directly-held ETH LSTs (rETH / sfrxETH / frxETH / ETHx on Ethereum,
+# cbETH on Base) should be aggregated into a BTC-portfolio row, valued in BTC via the
+# ETH/BTC price ratio. One row per (wallet, chain). Separate from
+# LEVERAGED_BTC_STRATEGY_WALLETS because these are plain wallet balances, not part of
+# the stETH+WETH_debt looping strategy.
+ETH_LSTS_TO_BTC_WALLETS: Dict[str, List[str]] = {
+    "0x30c6a0d4c26e883a873852fde2475a90ee7dbfcf": ["ethereum"],
+    "0x804145cec2ea05e53874a382bdb6ead1451c1d40": ["base"],
+}
 
 # Aave V3 Ethereum aWBTC receipt token — routes to BTC group via BTC_GROUP_TOKENS
 # allowlist. We identify the aWBTC row for a strategy wallet by matching this address.
@@ -960,16 +962,18 @@ def get_evaluations_page_context() -> Dict[str, Any]:
             price_map[addr] = p
     # Vault rows are on-chain reads with no value_usd attached; backfill the underlying-asset
     # USD price so `_to_anchor_units` can convert (e.g. RLUSD-denominated vaults → USDC).
-    underlying_addrs = set()
+    # `asset_price_chain` lets a row hint which chain Zerion should look the token up on
+    # (e.g. WAVAX on Avalanche); defaults to Ethereum, matching Zerion's default.
+    underlying_prices_to_fetch: Dict[str, str] = {}  # addr → chain
     for code in ("usdc", "eth", "btc"):
         for r in (vctx.get(f"{code}_rows") or []):
             a = (r.get("asset_address") or "").lower()
             if a:
-                underlying_addrs.add(a)
-    for addr in underlying_addrs:
+                underlying_prices_to_fetch.setdefault(a, r.get("asset_price_chain") or "ethereum")
+    for addr, price_chain in underlying_prices_to_fetch.items():
         if addr in price_map:
             continue
-        p = fetch_token_price_usd(addr)
+        p = fetch_token_price_usd(addr, chain=price_chain)
         if p is not None:
             price_map[addr] = p
 
@@ -1710,44 +1714,46 @@ def _apply_eth_lst_to_btc(
         fetch_errors.append(f"ETH LST aggregation import: {exc}")
         return
 
-    for wallet in ETH_LSTS_TO_BTC_WALLETS:
-        try:
-            holdings, err = fetch_eth_lst_holdings(wallet)
-        except Exception as exc:
-            fetch_errors.append(f"ETH LST · {wallet[:6]}…{wallet[-4:]}: {exc}")
-            continue
-        if err:
-            fetch_errors.append(f"ETH LST · {wallet[:6]}…{wallet[-4:]}: {err}")
-            continue
-        if not holdings:
-            continue
+    for wallet, chains in ETH_LSTS_TO_BTC_WALLETS.items():
+        for chain in chains:
+            try:
+                holdings, err = fetch_eth_lst_holdings(wallet, chain=chain)
+            except Exception as exc:
+                fetch_errors.append(f"ETH LST · {wallet[:6]}…{wallet[-4:]} on {chain}: {exc}")
+                continue
+            if err:
+                fetch_errors.append(f"ETH LST · {wallet[:6]}…{wallet[-4:]} on {chain}: {err}")
+                continue
+            if not holdings:
+                continue
 
-        total_eth = sum(h["eth_equivalent"] for h in holdings)
-        if total_eth <= 0:
-            continue
-        eth_btc = weth_usd / wbtc_usd
-        total_btc = total_eth * eth_btc
+            total_eth = sum(h["eth_equivalent"] for h in holdings)
+            if total_eth <= 0:
+                continue
+            eth_btc = weth_usd / wbtc_usd
+            total_btc = total_eth * eth_btc
 
-        breakdown_parts = [
-            f"{h['symbol']}: {h['balance']:,.6f} × {h['eth_per_token']:.6f} = {h['eth_equivalent']:,.6f} ETH"
-            for h in holdings
-        ]
-        row = {
-            "source": "Wallet",
-            "holder": wallet.lower(),
-            "chain": "ethereum",
-            "strategy_name": "ETH LSTs (rETH + sfrxETH + ETHx) — wallet",
-            "assets_human": total_btc,
-            "assets_human_unit": "BTC",
-            "share_token": f"eth-lst-agg:{wallet.lower()}",
-            "vault": "",
-            "onchain_read": True,
-            "rewards_breakdown": (
-                " · ".join(breakdown_parts)
-                + f" · Total: {total_eth:,.6f} ETH × {eth_btc:.6f} ETH/BTC = {total_btc:,.6f} BTC"
-            ),
-        }
-        btc_group.setdefault("rows", []).append(row)
+            breakdown_parts = [
+                f"{h['symbol']}: {h['balance']:,.6f} × {h['eth_per_token']:.6f} = {h['eth_equivalent']:,.6f} ETH"
+                for h in holdings
+            ]
+            symbols = " + ".join(h["symbol"] for h in holdings)
+            row = {
+                "source": "Wallet",
+                "holder": wallet.lower(),
+                "chain": chain,
+                "strategy_name": f"ETH LSTs ({symbols}) — wallet",
+                "assets_human": total_btc,
+                "assets_human_unit": "BTC",
+                "share_token": f"eth-lst-agg:{chain}:{wallet.lower()}",
+                "vault": "",
+                "onchain_read": True,
+                "rewards_breakdown": (
+                    " · ".join(breakdown_parts)
+                    + f" · Total: {total_eth:,.6f} ETH × {eth_btc:.6f} ETH/BTC = {total_btc:,.6f} BTC"
+                ),
+            }
+            btc_group.setdefault("rows", []).append(row)
 
     btc_group["total_assets"] = _group_total(btc_group.get("rows") or [])
 
@@ -1782,6 +1788,11 @@ def _row_protocol(r: Dict[str, Any]) -> str:
     # whether the row came from a wallet read or a downstream aggregator.
     if "eth lsts" in strat or " reth " in f" {strat} " or "sfrxeth" in strat or "ethx" in strat:
         return "ETH LSTs (Lido / cbETH / rETH)"
+
+    # Reward/dust rows (native AVAX residual, etc.) — keep them in their own concentration
+    # bucket so they don't skew "Liquidity" upward.
+    if "rewards/dust" in strat or "reward/dust" in strat:
+        return "Rewards/dust"
 
     # Plain wallet holdings of base assets — count as liquidity, not exposure.
     if "bitcoin (native)" in strat:
