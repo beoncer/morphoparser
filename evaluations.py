@@ -85,7 +85,21 @@ LEVERAGED_BTC_STRATEGY_WALLETS: Dict[str, Dict[str, Any]] = {
 # the stETH+WETH_debt looping strategy.
 ETH_LSTS_TO_BTC_WALLETS: Dict[str, List[str]] = {
     "0x30c6a0d4c26e883a873852fde2475a90ee7dbfcf": ["ethereum"],
-    "0x804145cec2ea05e53874a382bdb6ead1451c1d40": ["base"],
+    # 0x804145's Base cbETH is a small residual — routed via ETH_DUST_TO_BTC_WALLETS
+    # (Rewards/dust) instead of ETH LSTs. Kept here as a comment so a future rebalance
+    # that leaves a larger, non-dust cbETH position knows to reinstate this entry.
+}
+
+# Wallets whose residual ETH-family balances (native ETH / WETH / wstETH) should be
+# aggregated into a `Rewards/dust` BTC-portfolio row per (wallet, chain), valued in
+# BTC via the ETH/BTC price ratio. Distinct from ETH_LSTS_TO_BTC_WALLETS because these
+# are pure residual balances — not intentional yield-bearing positions — and land
+# under the "Rewards/dust" concentration bucket rather than "ETH LSTs".
+ETH_DUST_TO_BTC_WALLETS: Dict[str, List[str]] = {
+    "0x3122d26bc093712b6941e413b575e14c6c721b6a": ["ethereum"],
+    "0x46b48240f61c831b85fcf4c198c98028ab8ee68d": ["ethereum", "base"],
+    "0x804145cec2ea05e53874a382bdb6ead1451c1d40": ["ethereum", "base"],
+    "0x30c6a0d4c26e883a873852fde2475a90ee7dbfcf": ["unichain"],
 }
 
 # Aave V3 Ethereum aWBTC receipt token — routes to BTC group via BTC_GROUP_TOKENS
@@ -1197,6 +1211,12 @@ def get_evaluations_page_context() -> Dict[str, Any]:
     # row for the strategy wallet — plain wallet holdings, not part of the stETH loop.
     _apply_eth_lst_to_btc(groups, price_map, fetch_errors)
 
+    # Aggregate residual ETH-family balances (native ETH / WETH / wstETH) into a
+    # `Rewards/dust` row per (wallet, chain) in the BTC portfolio. Distinct from the
+    # LST aggregator so intentional LST positions and pure residuals stay separately
+    # attributable in the concentration view.
+    _apply_eth_dust_to_btc(groups, price_map, fetch_errors)
+
     # Fold claimable-reward rows (Merkl, Kamino farm rewards) into their parent
     # positions so auditors don't see the reward as a separate row from the position
     # that earned it. Idempotent and safe if either side is missing.
@@ -1746,6 +1766,77 @@ def _apply_eth_lst_to_btc(
                 "assets_human": total_btc,
                 "assets_human_unit": "BTC",
                 "share_token": f"eth-lst-agg:{chain}:{wallet.lower()}",
+                "vault": "",
+                "onchain_read": True,
+                "rewards_breakdown": (
+                    " · ".join(breakdown_parts)
+                    + f" · Total: {total_eth:,.6f} ETH × {eth_btc:.6f} ETH/BTC = {total_btc:,.6f} BTC"
+                ),
+            }
+            btc_group.setdefault("rows", []).append(row)
+
+    btc_group["total_assets"] = _group_total(btc_group.get("rows") or [])
+
+
+def _apply_eth_dust_to_btc(
+    groups: List[Dict[str, Any]],
+    price_map: Dict[str, float],
+    fetch_errors: List[str],
+) -> None:
+    """For each (wallet, chain) in `ETH_DUST_TO_BTC_WALLETS`, read residual ETH-family
+    balances (native ETH, WETH, wstETH) on-chain, sum to ETH-equivalent, convert to BTC
+    via the ETH/BTC price ratio, and append ONE `Rewards/dust` row per (wallet, chain)
+    to the BTC portfolio. Parallels `_apply_eth_lst_to_btc` but for pure residuals."""
+    btc_group = next((g for g in groups if (g.get("code") or "").upper() == "BTC"), None)
+    if not btc_group:
+        return
+
+    weth_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+    wbtc_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+    weth_usd = price_map.get(weth_addr)
+    wbtc_usd = price_map.get(wbtc_addr)
+    if not weth_usd or not wbtc_usd or wbtc_usd <= 0:
+        return
+
+    try:
+        from eth_lst_positions import fetch_eth_dust_holdings
+    except Exception as exc:
+        fetch_errors.append(f"ETH dust aggregation import: {exc}")
+        return
+
+    for wallet, chains in ETH_DUST_TO_BTC_WALLETS.items():
+        for chain in chains:
+            try:
+                holdings, err = fetch_eth_dust_holdings(wallet, chain=chain)
+            except Exception as exc:
+                fetch_errors.append(f"ETH dust · {wallet[:6]}…{wallet[-4:]} on {chain}: {exc}")
+                continue
+            if err:
+                fetch_errors.append(f"ETH dust · {wallet[:6]}…{wallet[-4:]} on {chain}: {err}")
+                continue
+            if not holdings:
+                continue
+
+            total_eth = sum(h["eth_equivalent"] for h in holdings)
+            if total_eth <= 0:
+                continue
+            eth_btc = weth_usd / wbtc_usd
+            total_btc = total_eth * eth_btc
+
+            breakdown_parts = [
+                f"{h['symbol']}: {h['balance']:,.6f}"
+                + (f" × {h['eth_per_token']:.6f} = {h['eth_equivalent']:,.6f} ETH" if h["eth_per_token"] != 1.0 else f" = {h['eth_equivalent']:,.6f} ETH")
+                for h in holdings
+            ]
+            symbols = " + ".join(h["symbol"] for h in holdings)
+            row = {
+                "source": "Wallet",
+                "holder": wallet.lower(),
+                "chain": chain,
+                "strategy_name": f"Rewards/dust ({symbols}) — {chain} residual",
+                "assets_human": total_btc,
+                "assets_human_unit": "BTC",
+                "share_token": f"eth-dust:{chain}:{wallet.lower()}",
                 "vault": "",
                 "onchain_read": True,
                 "rewards_breakdown": (
